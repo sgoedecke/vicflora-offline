@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import { parseRoute, formatRoute, routesEqual } from '../web/public/modules/router.js';
 import { createSearchIndex, searchUnified } from '../web/public/modules/search.js';
 import { createNavigatorFromData, listSearchableKeys } from '../web/public/modules/dichotomous.js';
+import { MultiAccessSession } from '../web/public/modules/multiaccess.js';
 import { loadSpeciesIndex } from '../web/public/modules/species.js';
 
 const searchIndexRaw = JSON.parse(
@@ -14,6 +15,9 @@ const speciesIndexRaw = JSON.parse(
 );
 const dichBundle = JSON.parse(
   await fs.readFile(new URL('../web/public/data/dichotomous-keys.json', import.meta.url), 'utf8')
+);
+const multiBundle = JSON.parse(
+  await fs.readFile(new URL('../web/public/data/multi-keys.json', import.meta.url), 'utf8')
 );
 const glossaryRaw = JSON.parse(
   await fs.readFile(new URL('../web/public/data/glossary.json', import.meta.url), 'utf8')
@@ -89,6 +93,35 @@ test('bundled search-index.json and species-index.json cover all taxa, canonical
   const mainGroups = searchIndexRaw.dichotomousKeys.find(k => k.id === '1903');
   assert.ok(mainGroups, 'Main Groups key 1903 must be in search-index.json');
   assert.match(mainGroups.title, /main groups/i);
+});
+
+test('search-index.json byRegion counts match MultiAccessSession and DichotomousNavigator filtered counts', () => {
+  const muMIdx = speciesIndexRaw.bioregionCodes.indexOf('MuM');
+  assert.ok(muMIdx >= 0);
+  const muMBit = 1 << muMIdx;
+
+  // Verify every multi-access key's statewide + Murray Mallee precomputed count matches MultiAccessSession.
+  for (const meta of searchIndexRaw.multiAccessKeys) {
+    assert.equal(meta.byRegion.length, 28, `${meta.title} should have 28 byRegion counts`);
+    const keyData = multiBundle.keys[meta.id];
+    const session = new MultiAccessSession(keyData);
+    assert.equal(meta.entities, session.possibleTaxa.size);
+    session.setAllowedEntities(e => {
+      const br = e.taxonId ? speciesIndexRaw.taxa[e.taxonId]?.br || 0 : 0;
+      return !br || (br & muMBit) !== 0;
+    });
+    assert.equal(meta.byRegion[muMIdx], session.possibleTaxa.size, `${meta.title} MuM count`);
+  }
+
+  // Verify rootDichTaxa matches DichotomousNavigator for Key 1903 statewide and in Murray Mallee.
+  assert.equal(searchIndexRaw.rootDichTaxa.byRegion.length, 28);
+  const nav = createNavigatorFromData(dichBundle.keys, '1903');
+  assert.equal(searchIndexRaw.rootDichTaxa.total, nav.getKeyTaxaCount('1903'));
+  nav.setTaxonFilter(taxonId => {
+    const br = speciesIndexRaw.taxa[taxonId]?.br || 0;
+    return !br || (br & muMBit) !== 0;
+  }, 'MuM');
+  assert.equal(searchIndexRaw.rootDichTaxa.byRegion[muMIdx], nav.getKeyTaxaCount('1903'));
 });
 
 test('unified search groups Multi-Access Keys, Dichotomous Keys, and Taxa together', () => {

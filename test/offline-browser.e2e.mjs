@@ -344,13 +344,31 @@ async function run() {
     assert.equal(offlineBoot.ver, `v${manifest.shellHash.slice(0, 7)}`);
     console.log(`   Offline hard reload booted cleanly (${offlineBoot.ver}, ${offlineBoot.multiCards} multi-access quick-start cards).`);
 
-    // 3. Open Dichotomous Key from Home, walk across a linked key transition, test Bracketed view + Back + Restart.
-    console.log('3. Walking dichotomous key offline across a linked key transition...');
+    // 3. Open Dichotomous Key from Home (verifying Home pill taxon counts first), walk across a linked key transition, test Bracketed view + Back + Restart.
+    console.log('3. Checking Home pill taxon counts and walking dichotomous key offline across a linked key transition...');
+    const homeCountsStatewide = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const dichCount = document.getElementById('home-dich-count')?.textContent?.trim() || '';
+          const multiCounts = Array.from(document.querySelectorAll('#home-multi-list .quick-key-card')).map(card => ({
+            title: card.querySelector('strong')?.textContent?.trim() || '',
+            count: card.querySelector('.quick-key-count')?.textContent?.trim() || ''
+          }));
+          const acacia = multiCounts.find(c => /acacia/i.test(c.title));
+          return dichCount && acacia?.count ? { dichCount, acaciaCount: acacia.count, totalCards: multiCounts.length } : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Home pill taxon counts' }
+    );
+    assert.match(homeCountsStatewide.dichCount, /\btaxa$/);
+    assert.equal(homeCountsStatewide.acaciaCount, '146 taxa');
+
     await cdp.eval(`document.querySelector('.home-dich-btn').click()`);
     await waitFor(
       () => cdp.eval(`document.querySelectorAll('#dichotomous-options > button[data-index]').length > 0`),
       { timeoutMs: 10000, label: 'dichotomous root options' }
     );
+    const rootOptionCounts = await cdp.eval(`Array.from(document.querySelectorAll('#dichotomous-options > button[data-index] .dich-option-count')).map(el => el.textContent.trim())`);
+    assert.ok(rootOptionCounts.length >= 2 && rootOptionCounts.every(t => /^\d[\d,]* tax(?:on|a)$/.test(t)), `Expected corner taxon counts on dichotomous options, got ${JSON.stringify(rootOptionCounts)}`);
     const rootHeader = await cdp.eval(`(() => {
       const header = document.getElementById('dichotomous-header');
       return !header?.hidden
@@ -374,7 +392,7 @@ async function run() {
         const btns = Array.from(document.querySelectorAll('#dichotomous-options > button[data-index]'));
         const linkedBtn = btns.find(b => b.textContent.includes('(see key'));
         const seedBtn = ${step === 0 ? "btns.find(b => /reproducing by seeds/i.test(b.textContent))" : 'null'};
-        const branchBtn = btns.find(b => !b.querySelector(':scope > span'));
+        const branchBtn = btns.find(b => !b.querySelector('.dich-option-item'));
         const target = linkedBtn || seedBtn || branchBtn || btns[0];
         if (target) {
           target.click();
@@ -747,20 +765,32 @@ async function run() {
       { timeoutMs: 5000, label: 'Murray Mallee re-set' }
     );
 
-    // Key 2088 (Pontederiaceae): hides Pontederia cordata, shows only Eichhornia crassipes.
+    // Key 2088 (Pontederiaceae): hides Pontederia cordata, shows only Eichhornia crassipes (with "1 taxon" corner count).
     await cdp.eval(`window.location.hash = '#/key/2088'`);
     const key2088Opts = await waitFor(
       () =>
         cdp.eval(`(() => {
           const btns = Array.from(document.querySelectorAll('#dichotomous-options > button[data-index]'));
           const title = document.querySelector('#dichotomous-header strong')?.textContent?.trim() || '';
-          return title === 'Pontederiaceae' && btns.length === 1 ? btns.map(b => b.textContent.trim()) : null;
+          return title === 'Pontederiaceae' && btns.length === 1
+            ? btns.map(b => ({ text: b.textContent.trim(), count: b.querySelector('.dich-option-count')?.textContent?.trim() || '' }))
+            : null;
         })()`),
       { timeoutMs: 5000, label: 'Key 2088 filtered to Eichhornia crassipes in Murray Mallee' }
     );
     assert.equal(key2088Opts.length, 1);
-    assert.match(key2088Opts[0], /Eichhornia crassipes/i);
-    assert.doesNotMatch(key2088Opts[0], /Pontederia/i);
+    assert.match(key2088Opts[0].text, /Eichhornia crassipes/i);
+    assert.doesNotMatch(key2088Opts[0].text, /Pontederia/i);
+    assert.equal(key2088Opts[0].count, '1 taxon');
+
+    // Verify Home key pill counts also reflect Murray Mallee (Acacia 146 -> 51 taxa, root dich shrinks).
+    const homeCountsMuM = await cdp.eval(`(() => {
+      const dichCount = document.getElementById('home-dich-count')?.textContent?.trim() || '';
+      const acaciaCard = Array.from(document.querySelectorAll('#home-multi-list .quick-key-card')).find(c => /acacia/i.test(c.textContent));
+      return { dichCount, acaciaCount: acaciaCard?.querySelector('.quick-key-count')?.textContent?.trim() || '' };
+    })()`);
+    assert.equal(homeCountsMuM.acaciaCount, '51 taxa');
+    assert.notEqual(homeCountsMuM.dichCount, homeCountsStatewide.dichCount);
 
     // Key 1924 (Adiantum): 0 taxa in Murray Mallee -> Clear location button recovers Adiantum leads.
     await cdp.eval(`window.location.hash = '#/key/1924'`);

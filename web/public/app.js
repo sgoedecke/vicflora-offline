@@ -50,6 +50,7 @@ const searchElements = {
 
 const homeElements = {
   content: document.querySelector('#home-content'),
+  dichCount: document.querySelector('#home-dich-count'),
   multiList: document.querySelector('#home-multi-list')
 };
 
@@ -535,20 +536,56 @@ async function renderRoute(route) {
 // Unified instant search UI & Home quick-start
 // ---------------------------------------------------------------------------
 
+function formatTaxonCount(count) {
+  if (!Number.isFinite(count)) return '';
+  return `${count.toLocaleString()} ${count === 1 ? 'taxon' : 'taxa'}`;
+}
+
+function getActiveBioregionIndex() {
+  const ctx = getActiveBioregionContext();
+  if (!ctx || !Array.isArray(taxonIndex?.bioregionCodes)) return -1;
+  return taxonIndex.bioregionCodes.indexOf(ctx.code);
+}
+
 function renderHomeQuickStart() {
+  const regionIdx = getActiveBioregionIndex();
+
+  if (homeElements.dichCount) {
+    const rootTaxa = unifiedSearchIndex?.rootDichTaxa;
+    const dichCount =
+      rootTaxa && regionIdx >= 0 && Number.isFinite(rootTaxa.byRegion?.[regionIdx])
+        ? rootTaxa.byRegion[regionIdx]
+        : rootTaxa?.total;
+    if (Number.isFinite(dichCount)) {
+      homeElements.dichCount.textContent = formatTaxonCount(dichCount);
+      homeElements.dichCount.hidden = false;
+    } else {
+      homeElements.dichCount.textContent = '';
+      homeElements.dichCount.hidden = true;
+    }
+  }
+
   if (!homeElements.multiList) return;
   if (!multiKeyMetaList.length) {
     homeElements.multiList.innerHTML = '<p class="muted">No multi-access keys bundled.</p>';
     return;
   }
   homeElements.multiList.innerHTML = multiKeyMetaList
-    .map(
-      entry => `
+    .map(entry => {
+      const count =
+        regionIdx >= 0 && Number.isFinite(entry.byRegion?.[regionIdx])
+          ? entry.byRegion[regionIdx]
+          : entry.entities;
+      const countHtml = Number.isFinite(count)
+        ? `<span class="quick-key-count">${escapeHtml(formatTaxonCount(count))}</span>`
+        : '';
+      return `
         <a class="quick-key-card" href="${escapeHtml(formatRoute({ view: 'multi', keyId: entry.id }))}">
           <strong>${escapeHtml(entry.title)}</strong>
+          ${countHtml}
         </a>
-      `
-    )
+      `;
+    })
     .join('');
 }
 
@@ -1038,10 +1075,18 @@ function renderDichotomous(mode) {
   options.forEach((option, index) => {
     const button = document.createElement('button');
     button.type = 'button';
+    button.className = 'dich-option';
     button.dataset.index = index;
+    const countHtml =
+      Number.isFinite(option.taxaCount) && option.taxaCount > 0
+        ? `<span class="dich-option-count">${escapeHtml(formatTaxonCount(option.taxaCount))}</span>`
+        : '';
     button.innerHTML = `
-      <strong>${index + 1}. ${option.lead.text}</strong>
-      ${option.item ? `<br/><span>${escapeHtml(itemLabel(option.item, option.via))}</span>` : ''}
+      <span class="dich-option-body">
+        <strong>${index + 1}. ${option.lead.text}</strong>
+        ${option.item ? `<span class="dich-option-item">${escapeHtml(itemLabel(option.item, option.via))}</span>` : ''}
+      </span>
+      ${countHtml}
     `;
     button.addEventListener('click', () => handleDichotomousChoice(index));
     annotateGlossary(button.querySelector('strong'));
@@ -2994,6 +3039,7 @@ function initLocation() {
     searchIgnoreLocationFilter = false;
     updateLocationHeader(loc);
     renderLocationStatus(loc);
+    renderHomeQuickStart();
     renderUnifiedSearch();
 
     for (const cached of multiSessions.values()) {

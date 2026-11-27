@@ -109,6 +109,8 @@ export class DichotomousNavigator {
     this._contextCache = new Map();
     this._keyReachCache = new Map();
     this._nodeReachCache = new Map();
+    this._keyTaxaCache = new Map();
+    this._nodeTaxaCache = new Map();
     this.reset();
   }
 
@@ -120,6 +122,8 @@ export class DichotomousNavigator {
     this.filterKey = nextKey;
     this._keyReachCache.clear();
     this._nodeReachCache.clear();
+    this._keyTaxaCache.clear();
+    this._nodeTaxaCache.clear();
   }
 
   getContext(keyId) {
@@ -186,7 +190,63 @@ export class DichotomousNavigator {
     return present;
   }
 
-  getNodeOptions(context, nodeId, { applyFilter = true } = {}) {
+  getKeyTaxaSet(keyId, visiting = new Set()) {
+    const id = String(keyId);
+    if (this._keyTaxaCache.has(id)) return this._keyTaxaCache.get(id);
+    if (visiting.has(id) || !this.keys[id]) return new Set();
+
+    visiting.add(id);
+    const context = this.getContext(id);
+    const taxa = this.getNodeTaxaSet(context, context.root, visiting);
+    visiting.delete(id);
+
+    if (visiting.size === 0) {
+      this._keyTaxaCache.set(id, taxa);
+    }
+    return taxa;
+  }
+
+  getLeadTaxaSet(context, lead, visiting = new Set()) {
+    if (!lead || lead.text === LINK_THROUGH) return new Set();
+    const item = lead.item ? context.items.get(lead.item) : null;
+    if (item) {
+      const via = linkThroughItem(context, lead);
+      const targetKey = item.toKey || via?.toKey;
+      if (targetKey != null && this.keys[String(targetKey)]) {
+        return this.getKeyTaxaSet(String(targetKey), visiting);
+      }
+      const taxonId = via?.taxonId || item.taxonId;
+      if (taxonId) {
+        if (this.filterFn && !this.filterFn(taxonId)) return new Set();
+        return new Set([taxonId]);
+      }
+      const fallbackKey = `name:${String(via?.name || item.name || item.id).trim().toLowerCase()}`;
+      return new Set([fallbackKey]);
+    }
+    return this.getNodeTaxaSet(context, lead.id, visiting);
+  }
+
+  getNodeTaxaSet(context, nodeId, visiting = new Set()) {
+    const cacheKey = `${context.keyId}:${nodeId}`;
+    if (this._nodeTaxaCache.has(cacheKey)) return this._nodeTaxaCache.get(cacheKey);
+    const taxa = new Set();
+    for (const child of context.leadsByParent.get(nodeId) || []) {
+      if (child.text === LINK_THROUGH) continue;
+      for (const taxonKey of this.getLeadTaxaSet(context, child, visiting)) {
+        taxa.add(taxonKey);
+      }
+    }
+    if (visiting.size === 0) {
+      this._nodeTaxaCache.set(cacheKey, taxa);
+    }
+    return taxa;
+  }
+
+  getKeyTaxaCount(keyId = this.currentKeyId) {
+    return this.getKeyTaxaSet(keyId).size;
+  }
+
+  getNodeOptions(context, nodeId, { applyFilter = true, includeCounts = false } = {}) {
     const raw = (context.leadsByParent.get(nodeId) || []).filter(
       lead => lead.text !== LINK_THROUGH
     );
@@ -196,12 +256,16 @@ export class DichotomousNavigator {
     return leads.map(option => {
       const item = option.item ? context.items.get(option.item) : null;
       const via = item ? linkThroughItem(context, option) : null;
-      return {
+      const out = {
         lead: option,
         item,
         via,
         hasLink: Boolean(item?.toKey || via?.toKey)
       };
+      if (includeCounts) {
+        out.taxaCount = this.getLeadTaxaSet(context, option).size;
+      }
+      return out;
     });
   }
 
@@ -277,7 +341,10 @@ export class DichotomousNavigator {
 
   getOptions() {
     const state = this.currentState();
-    return this.getNodeOptions(state.context, state.currentLeadId, { applyFilter: true });
+    return this.getNodeOptions(state.context, state.currentLeadId, {
+      applyFilter: true,
+      includeCounts: true
+    });
   }
 
   getUnfilteredOptionsCount() {

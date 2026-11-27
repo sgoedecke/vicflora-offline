@@ -789,16 +789,99 @@ async function main() {
     return mask;
   }
 
+  // Collect distinct reachable terminal taxa for a dichotomous key (matching
+  // DichotomousNavigator's exact terminal-taxon deduplication & [link through] rules).
+  const keyTerminalTaxaCache = new Map();
+  function collectDichotomousTerminalTaxa(keyId, visiting = new Set()) {
+    const id = String(keyId);
+    if (keyTerminalTaxaCache.has(id)) return keyTerminalTaxaCache.get(id);
+    if (visiting.has(id)) return new Map();
+    const key = dichotomous[id];
+    if (!key) return new Map();
+
+    visiting.add(id);
+    const itemsById = new Map((key.items || []).map(item => [item.id, item]));
+    const leadsByParent = new Map();
+    for (const lead of key.leads || []) {
+      if (!leadsByParent.has(lead.parent)) leadsByParent.set(lead.parent, []);
+      leadsByParent.get(lead.parent).push(lead);
+    }
+
+    const taxaMap = new Map();
+    const seenNodes = new Set();
+    const visitNode = nodeId => {
+      if (seenNodes.has(nodeId)) return;
+      seenNodes.add(nodeId);
+      for (const lead of leadsByParent.get(nodeId) || []) {
+        if (lead.text === '[link through]') continue;
+        if (lead.item) {
+          const item = itemsById.get(lead.item);
+          if (!item) continue;
+          const linkChild = (leadsByParent.get(lead.id) || []).find(
+            c => c.text === '[link through]' && c.item
+          );
+          const via = linkChild ? itemsById.get(linkChild.item) || null : null;
+          const targetKey = item.toKey || via?.toKey;
+          if (targetKey != null && dichotomous[String(targetKey)]) {
+            for (const [tKey, br] of collectDichotomousTerminalTaxa(targetKey, visiting)) {
+              if (!taxaMap.has(tKey)) taxaMap.set(tKey, br);
+            }
+          } else {
+            const taxonId = via?.taxonId || item.taxonId;
+            if (taxonId) {
+              const br = speciesIndex[taxonId]?.br || 0;
+              if (!taxaMap.has(taxonId)) taxaMap.set(taxonId, br);
+            } else {
+              const fallbackKey = `name:${String(via?.name || item.name || item.id).trim().toLowerCase()}`;
+              if (!taxaMap.has(fallbackKey)) taxaMap.set(fallbackKey, 0);
+            }
+          }
+        } else {
+          visitNode(lead.id);
+        }
+      }
+    };
+
+    if (key.root) visitNode(key.root);
+    visiting.delete(id);
+    if (visiting.size === 0) {
+      keyTerminalTaxaCache.set(id, taxaMap);
+    }
+    return taxaMap;
+  }
+
+  function countByRegionFromMasks(masks) {
+    const maskList = Array.isArray(masks) ? masks : Array.from(masks);
+    return bioregionCodes.map((_, idx) => {
+      const bit = 1 << idx;
+      let count = 0;
+      for (const br of maskList) {
+        if (!br || (br & bit) !== 0) count += 1;
+      }
+      return count;
+    });
+  }
+
+  const rootDichMap = dichotomous['1903'] ? collectDichotomousTerminalTaxa('1903') : new Map();
+  const rootDichTaxa = {
+    total: rootDichMap.size,
+    byRegion: countByRegionFromMasks(rootDichMap.values())
+  };
+
   // Compact key directory for instant unified search (taxa come from species-index.json).
   const searchIndex = {
+    rootDichTaxa,
     multiAccessKeys: Object.entries(multi)
       .map(([id, entry]) => {
         const title = entry.title || id;
+        const entities = Array.isArray(entry.entities) ? entry.entities : [];
+        const masks = entities.map(e => (e.taxonId ? speciesIndex[e.taxonId]?.br || 0 : 0));
         const aliases = collectKeyAliases(title);
         const out = {
           id,
           title,
-          entities: Array.isArray(entry.entities) ? entry.entities.length : 0
+          entities: entities.length,
+          byRegion: countByRegionFromMasks(masks)
         };
         if (aliases.length) out.aliases = aliases;
         return out;

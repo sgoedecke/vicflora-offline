@@ -373,3 +373,39 @@ test('DichotomousNavigator bioregion filter prunes leads, auto-skips single-choi
   assert.equal(couplets[1].nodeId, 'l1aSkip');
   assert.equal(couplets[1].parentNumber, 1);
 });
+
+test('DichotomousNavigator.getOptions() computes accurate, fast reachable taxaCount both statewide and filtered', () => {
+  const muMBit = 1 << speciesBundle.bioregionCodes.indexOf('MuM');
+  const inMuM = taxonId => {
+    const br = speciesBundle.taxa[taxonId]?.br || 0;
+    return !br || (br & muMBit) !== 0;
+  };
+
+  const t0 = performance.now();
+  const nav = createNavigatorFromData(dichKeys, '1903');
+  const rootOpts = nav.getOptions();
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 500, `Expected fast root option counting, took ${elapsedMs.toFixed(1)}ms`);
+  assert.ok(rootOpts.length >= 2);
+  for (const opt of rootOpts) {
+    assert.ok(Number.isInteger(opt.taxaCount) && opt.taxaCount > 0, 'each root lead has >0 reachable taxa');
+  }
+  const statewideTotal = nav.getKeyTaxaCount('1903');
+  assert.ok(statewideTotal > 4000, `Expected >4000 reachable taxa from Key 1903, got ${statewideTotal}`);
+
+  nav.setTaxonFilter(inMuM, 'MuM');
+  nav.resetCurrentKey();
+  const mumOpts = nav.getOptions();
+  const mumTotal = nav.getKeyTaxaCount('1903');
+  assert.ok(mumTotal > 0 && mumTotal < statewideTotal);
+  for (let i = 0; i < mumOpts.length; i += 1) {
+    assert.ok(mumOpts[i].taxaCount > 0 && mumOpts[i].taxaCount <= rootOpts[i].taxaCount);
+  }
+
+  // Key 2088 (Pontederiaceae): each terminal lead counts 1 taxon.
+  const pontNav = createNavigatorFromData(dichKeys, '2088');
+  assert.deepEqual(pontNav.getOptions().map(o => o.taxaCount), [1, 1]);
+  pontNav.setTaxonFilter(inMuM, 'MuM');
+  pontNav.resetCurrentKey();
+  assert.deepEqual(pontNav.getOptions().map(o => o.taxaCount), [1]);
+});

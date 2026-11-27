@@ -135,10 +135,19 @@ function summarizeGlossaryEntry(entry) {
 }
 
 export function createSearchIndex(raw = {}, taxonSource = null, glossarySource = null) {
+  const rootDichTaxa =
+    raw.rootDichTaxa && Number.isFinite(raw.rootDichTaxa.total)
+      ? {
+          total: raw.rootDichTaxa.total,
+          byRegion: Array.isArray(raw.rootDichTaxa.byRegion) ? [...raw.rootDichTaxa.byRegion] : []
+        }
+      : null;
+
   const multiAccessKeys = (raw.multiAccessKeys || []).map(entry => ({
     id: String(entry.id),
     title: entry.title || String(entry.id),
     entities: Number.isFinite(entry.entities) ? entry.entities : null,
+    byRegion: Array.isArray(entry.byRegion) ? [...entry.byRegion] : null,
     aliases: Array.isArray(entry.aliases) ? entry.aliases : [],
     _title: (entry.title || String(entry.id)).toLowerCase(),
     _aliases: (Array.isArray(entry.aliases) ? entry.aliases : []).map(buildCommonField)
@@ -204,6 +213,7 @@ export function createSearchIndex(raw = {}, taxonSource = null, glossarySource =
   const taxonById = new Map(taxa.map(t => [t.id, t]));
 
   return {
+    rootDichTaxa,
     multiAccessKeys,
     dichotomousKeys,
     taxa,

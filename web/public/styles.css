@@ -420,7 +420,9 @@ header h1 {
 
 .quick-key-card {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
   padding: 0.7rem 0.9rem;
   border-radius: 0.65rem;
   border: 1px solid rgba(13, 148, 136, 0.3);
@@ -428,6 +430,20 @@ header h1 {
   color: var(--fg);
   text-decoration: none;
   transition: transform 0.1s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.quick-key-count {
+  flex-shrink: 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+  padding-top: 0.1rem;
+}
+
+.quick-key-card--dich .quick-key-count {
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .quick-key-card:hover,
@@ -757,6 +773,31 @@ button.link {
 .card-list button:hover,
 .card-list button:focus {
   transform: translateY(-2px);
+}
+
+.card-list button.dich-option {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.dich-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dich-option-count {
+  flex-shrink: 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+  padding-top: 0.1rem;
 }
 
 .numeric-character {
