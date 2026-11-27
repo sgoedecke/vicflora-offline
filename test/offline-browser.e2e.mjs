@@ -642,7 +642,7 @@ async function run() {
       { timeoutMs: 5000, label: 'location changed to Murray Mallee' }
     );
 
-    // Search "Cyathea" (tree ferns absent from Murray Mallee) -> 0 taxa in Murray Mallee, with Show all Victoria button.
+    // Search "Cyathea" (tree ferns absent from Murray Mallee) -> 0 keys & 0 taxa in Murray Mallee, with Show all Victoria button.
     await cdp.eval(`(() => {
       const input = document.getElementById('unified-search');
       input.focus();
@@ -655,43 +655,141 @@ async function run() {
           const box = document.getElementById('unified-search-results');
           if (!box || box.hidden) return null;
           const taxaLinks = box.querySelectorAll('a.search-result-item[href^="#/taxon/"]').length;
+          const dichLinks = box.querySelectorAll('a.search-result-item[href^="#/key/"]').length;
           const toggle = box.querySelector('[data-search-location-toggle="all"]');
           const text = box.textContent || '';
-          return toggle && /No taxa in Murray Mallee/i.test(text) ? { taxaLinks, text } : null;
+          return toggle && /No (?:keys or )?taxa in Murray Mallee/i.test(text) ? { taxaLinks, dichLinks, text } : null;
         })()`),
       { timeoutMs: 5000, label: 'Murray Mallee filtered-empty state for Cyathea' }
     );
     assert.equal(filteredEmpty.taxaLinks, 0);
+    assert.equal(filteredEmpty.dichLinks, 0);
 
-    // Click "Show all Victoria" -> Cyathea taxa appear and toggle flips to "Filter to Murray Mallee".
+    // Click "Show all Victoria" -> Cyathea key & taxa appear and toggle flips to "Filter to Murray Mallee".
     await cdp.eval(`document.querySelector('#unified-search-results [data-search-location-toggle="all"]').click()`);
     const unfilteredShown = await waitFor(
       () =>
         cdp.eval(`(() => {
           const box = document.getElementById('unified-search-results');
           const taxaLinks = box?.querySelectorAll('a.search-result-item[href^="#/taxon/"]').length || 0;
+          const dichLinks = box?.querySelectorAll('a.search-result-item[href^="#/key/"]').length || 0;
           const refilterBtn = box?.querySelector('[data-search-location-toggle="region"]');
-          return taxaLinks > 0 && refilterBtn ? { taxaLinks } : null;
+          return taxaLinks > 0 && dichLinks > 0 && refilterBtn ? { taxaLinks, dichLinks } : null;
         })()`),
-      { timeoutMs: 5000, label: 'Show all Victoria toggle restores Cyathea taxa' }
+      { timeoutMs: 5000, label: 'Show all Victoria toggle restores Cyathea key and taxa' }
     );
     assert.ok(unfilteredShown.taxaLinks > 0);
+    assert.ok(unfilteredShown.dichLinks > 0);
+    await cdp.eval(`document.getElementById('unified-search-clear').click()`);
 
-    // Clear location on #/location and verify clean reset (also re-renders search without location filter).
-    await cdp.eval(`document.getElementById('location-clear-btn').click()`);
+    // 5c. Test Multi-Access key filtering in Murray Mallee (Acacia of Victoria: 146 -> 51, Bipinnate -> 0 + Clear location -> 17).
+    console.log('5c. Testing Multi-Access & Dichotomous key filtering by saved location offline...');
+    await cdp.eval(`window.location.hash = '#/multi/80a71d25-f9c5-4ff7-b64e-5888353f317c'`);
+    const acaciaFiltered = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const summary = document.getElementById('multi-summary')?.textContent || '';
+          return /51 taxa in Murray Mallee/i.test(summary) && /Remaining: 51/i.test(summary) ? summary : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Acacia multi-access key filtered to 51 taxa in Murray Mallee' }
+    );
+    assert.match(acaciaFiltered, /51 taxa in Murray Mallee/i);
+
+    await cdp.eval(`Array.from(document.querySelectorAll('#multi-characters button')).find(b => b.textContent.trim() === 'Foliage type').click()`);
+    await waitFor(
+      () => cdp.eval(`Boolean(Array.from(document.querySelectorAll('#multi-states button')).find(b => b.textContent.trim() === 'Bipinnate'))`),
+      { timeoutMs: 5000, label: 'Foliage type Bipinnate state button' }
+    );
+    await cdp.eval(`Array.from(document.querySelectorAll('#multi-states button')).find(b => b.textContent.trim() === 'Bipinnate').click()`);
+
+    const multiZeroNotice = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const rem = document.getElementById('multi-remaining');
+          const clearBtn = rem?.querySelector('[data-clear-location]');
+          const text = rem?.textContent || '';
+          return clearBtn && /0 taxa remaining in Murray Mallee/i.test(text) && /17 elsewhere in Victoria/i.test(text) ? text : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Acacia 0 taxa in Murray Mallee + Clear location button' }
+    );
+    assert.match(multiZeroNotice, /17 elsewhere in Victoria/i);
+
+    // Click Clear location inside multi-access -> preserves Foliage type: Bipinnate and recovers 17 taxa.
+    await cdp.eval(`document.querySelector('#multi-remaining [data-clear-location]').click()`);
+    const multiRecovered = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const summary = document.getElementById('multi-summary')?.textContent || '';
+          const sels = document.getElementById('multi-selections')?.textContent || '';
+          const locLabel = document.getElementById('location-link-label')?.textContent?.trim() || '';
+          return locLabel === 'Set location' && /Remaining: 17/i.test(summary) && /Bipinnate/i.test(sels)
+            ? { summary, sels }
+            : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Clear location recovers 17 bipinnate wattles preserving selection' }
+    );
+    assert.match(multiRecovered.summary, /Remaining: 17/i);
+    await cdp.eval(`document.getElementById('multi-reset').click()`);
+
+    // 5d. Re-set Murray Mallee and test Dichotomous key filtering (Key 2088 Pontederiaceae & Key 1924 Adiantum).
+    await cdp.eval(`document.getElementById('location-link').click()`);
+    await waitFor(
+      () => cdp.eval(`(() => { const s = document.getElementById('location-region-select'); return s && !s.disabled; })()`),
+      { timeoutMs: 5000, label: 'location select ready for dichotomous check' }
+    );
+    await cdp.eval(`(() => {
+      const sel = document.getElementById('location-region-select');
+      sel.value = 'MuM';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () => cdp.eval(`document.getElementById('location-link-label')?.textContent?.trim() === 'Murray Mallee'`),
+      { timeoutMs: 5000, label: 'Murray Mallee re-set' }
+    );
+
+    // Key 2088 (Pontederiaceae): hides Pontederia cordata, shows only Eichhornia crassipes.
+    await cdp.eval(`window.location.hash = '#/key/2088'`);
+    const key2088Opts = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const btns = Array.from(document.querySelectorAll('#dichotomous-options > button[data-index]'));
+          const title = document.querySelector('#dichotomous-header strong')?.textContent?.trim() || '';
+          return title === 'Pontederiaceae' && btns.length === 1 ? btns.map(b => b.textContent.trim()) : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Key 2088 filtered to Eichhornia crassipes in Murray Mallee' }
+    );
+    assert.equal(key2088Opts.length, 1);
+    assert.match(key2088Opts[0], /Eichhornia crassipes/i);
+    assert.doesNotMatch(key2088Opts[0], /Pontederia/i);
+
+    // Key 1924 (Adiantum): 0 taxa in Murray Mallee -> Clear location button recovers Adiantum leads.
+    await cdp.eval(`window.location.hash = '#/key/1924'`);
+    const adiantumEmpty = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const opts = document.getElementById('dichotomous-options');
+          const clearBtn = opts?.querySelector('[data-clear-location]');
+          const text = opts?.textContent || '';
+          return clearBtn && /0 taxa remaining in Murray Mallee/i.test(text) ? text : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Key 1924 Adiantum 0 taxa in Murray Mallee + Clear location' }
+    );
+    assert.match(adiantumEmpty, /0 taxa remaining in Murray Mallee/i);
+
+    await cdp.eval(`document.querySelector('#dichotomous-options [data-clear-location]').click()`);
     const clearedState = await waitFor(
       () =>
         cdp.eval(`(() => {
           const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
           const stored = localStorage.getItem('vicflora-user-location');
           const geoCalls = window.__geoCallCount || 0;
-          const hasFilterToggle = Boolean(document.querySelector('#unified-search-results [data-search-location-toggle]'));
-          return label === 'Set location' && stored === null && !hasFilterToggle ? { label, stored, geoCalls } : null;
+          const btnCount = document.querySelectorAll('#dichotomous-options > button[data-index]').length;
+          return label === 'Set location' && stored === null && btnCount >= 2 ? { label, stored, geoCalls, btnCount } : null;
         })()`),
-      { timeoutMs: 5000, label: 'location cleared cleanly' }
+      { timeoutMs: 5000, label: 'Clear location on Key 1924 restores Adiantum leads' }
     );
     assert.equal(clearedState.geoCalls, 0, 'Manual location flow must never call geolocation');
-    await cdp.eval(`document.getElementById('unified-search-clear').click()`);
+    assert.ok(clearedState.btnCount >= 2);
 
     // Confirm ZERO HTTP requests hit our server during the entire offline phase!
     const offlineServerHits = server.requests.slice(requestsBeforeOffline);

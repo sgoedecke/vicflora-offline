@@ -41,12 +41,51 @@ export class MultiAccessSession {
       this.statesByFeature.get(state.feature).push(state);
     });
     this.selectedStates = new Map();
+    this.allowedTaxa = null;
     this.reset();
   }
 
   reset() {
     this.selectedStates.clear();
     this.recomputePossibleTaxa();
+  }
+
+  // Restricts candidate entities (e.g. by active bioregion) without altering
+  // the user's character selections. Pass null/undefined to clear the filter.
+  setAllowedEntities(predicateOrIterable) {
+    if (!predicateOrIterable) {
+      this.allowedTaxa = null;
+    } else if (typeof predicateOrIterable === 'function') {
+      const allowed = new Set();
+      for (const entity of this.entities) {
+        if (predicateOrIterable(entity)) {
+          allowed.add(String(entity.id));
+        }
+      }
+      this.allowedTaxa = allowed;
+    } else {
+      this.allowedTaxa = new Set(Array.from(predicateOrIterable, id => String(id)));
+    }
+    this.recomputePossibleTaxa();
+  }
+
+  totalAvailableTaxa() {
+    return this.allowedTaxa ? this.allowedTaxa.size : this.taxonIds.length;
+  }
+
+  unfilteredRemainingCount() {
+    const selections = Array.from(this.selectedStates.entries());
+    let count = 0;
+    for (const taxonId of this.taxonIds) {
+      if (
+        selections.every(([characterId, selection]) =>
+          this.taxonMatchesSelection(characterId, selection, taxonId)
+        )
+      ) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   getCharacterById(characterId) {
@@ -126,9 +165,12 @@ export class MultiAccessSession {
     this.possibleTaxa = new Set();
     this.eliminatedTaxa = new Set();
     for (const taxonId of this.taxonIds) {
-      const keep = selections.every(([characterId, selection]) =>
-        this.taxonMatchesSelection(characterId, selection, taxonId)
-      );
+      const allowed = !this.allowedTaxa || this.allowedTaxa.has(taxonId);
+      const keep =
+        allowed &&
+        selections.every(([characterId, selection]) =>
+          this.taxonMatchesSelection(characterId, selection, taxonId)
+        );
       (keep ? this.possibleTaxa : this.eliminatedTaxa).add(taxonId);
     }
   }

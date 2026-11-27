@@ -364,8 +364,20 @@ async function loadCoreData() {
   multiKeyMetaList = unifiedSearchIndex.multiAccessKeys;
   dichKeyMetaById = unifiedSearchIndex.dichKeyById;
 
+  for (const cached of multiSessions.values()) {
+    syncMultiSessionLocationFilter(cached.session);
+  }
+  if (dichNavigator) {
+    syncDichNavigatorLocationFilter(dichNavigator);
+  }
+
   renderHomeQuickStart();
   renderUnifiedSearch();
+  if (currentRoute.view === 'multi' && multiSession) {
+    renderMultiAll(multiSession);
+  } else if (currentRoute.view === 'key' && dichNavigator) {
+    renderDichotomousRoute(currentRoute, ++routeRenderSeq);
+  }
   setOfflineStatus();
 }
 
@@ -607,17 +619,20 @@ function renderUnifiedSearch() {
   const userLoc = locationTracker.getLocation();
   const activeBioregionCode = userLoc && !searchIgnoreLocationFilter ? userLoc.bioregionCode : null;
 
-  const { multiAccessKeys, dichotomousKeys, taxa, glossaryTerms, filteredOutTaxa } = searchUnified(
-    unifiedSearchIndex,
-    trimmed,
-    {
-      multiLimit: 5,
-      dichLimit: 8,
-      taxonLimit: 20,
-      glossaryLimit: 8,
-      bioregionCode: activeBioregionCode
-    }
-  );
+  const {
+    multiAccessKeys,
+    dichotomousKeys,
+    taxa,
+    glossaryTerms,
+    filteredOutDichKeys,
+    filteredOutTaxa
+  } = searchUnified(unifiedSearchIndex, trimmed, {
+    multiLimit: 5,
+    dichLimit: 8,
+    taxonLimit: 20,
+    glossaryLimit: 8,
+    bioregionCode: activeBioregionCode
+  });
 
   const groups = [];
 
@@ -661,7 +676,17 @@ function renderUnifiedSearch() {
         `;
       })
       .join('');
-    groups.push(renderSearchGroup(`Dichotomous Keys (${dichotomousKeys.length})`, items));
+    let dichTitle = `Dichotomous Keys (${dichotomousKeys.length})`;
+    let dichAction = '';
+    if (userLoc && activeBioregionCode) {
+      dichTitle = `Dichotomous Keys in ${userLoc.bioregionName} (${dichotomousKeys.length})`;
+      if (filteredOutDichKeys > 0) {
+        dichAction = `<button type="button" class="search-filter-toggle" data-search-location-toggle="all">${escapeHtml(`Show all Victoria (+${filteredOutDichKeys})`)}</button>`;
+      }
+    } else if (userLoc && searchIgnoreLocationFilter && !taxa.length) {
+      dichAction = `<button type="button" class="search-filter-toggle" data-search-location-toggle="region">Filter to ${escapeHtml(userLoc.bioregionName)}</button>`;
+    }
+    groups.push(renderSearchGroup(dichTitle, items, dichAction));
   }
 
   if (taxa.length) {
@@ -698,14 +723,26 @@ function renderUnifiedSearch() {
       actionHtml = `<button type="button" class="search-filter-toggle" data-search-location-toggle="region">Filter to ${escapeHtml(userLoc.bioregionName)}</button>`;
     }
     groups.push(renderSearchGroup(groupTitle, items, actionHtml));
-  } else if (userLoc && activeBioregionCode && filteredOutTaxa > 0) {
+  } else if (userLoc && activeBioregionCode && (filteredOutTaxa > 0 || (filteredOutDichKeys > 0 && !dichotomousKeys.length))) {
+    let headerLabel;
+    let emptyMessage;
+    if (filteredOutTaxa > 0 && filteredOutDichKeys > 0 && !dichotomousKeys.length) {
+      headerLabel = `Keys & Taxa in ${userLoc.bioregionName} (0)`;
+      emptyMessage = `No keys or taxa in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutDichKeys} ${filteredOutDichKeys === 1 ? 'key' : 'keys'}, ${filteredOutTaxa} ${filteredOutTaxa === 1 ? 'taxon' : 'taxa'} in Victoria).`;
+    } else if (filteredOutTaxa > 0) {
+      headerLabel = `Taxa & Species in ${userLoc.bioregionName} (0)`;
+      emptyMessage = `No taxa in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutTaxa} in Victoria).`;
+    } else {
+      headerLabel = `Dichotomous Keys in ${userLoc.bioregionName} (0)`;
+      emptyMessage = `No dichotomous keys in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutDichKeys} in Victoria).`;
+    }
     const emptyTaxaNote = `
       <div class="search-group">
         <div class="search-group-header">
-          <span>${escapeHtml(`Taxa & Species in ${userLoc.bioregionName} (0)`)}</span>
+          <span>${escapeHtml(headerLabel)}</span>
         </div>
         <p class="search-empty search-empty--filtered">
-          No taxa in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutTaxa} in Victoria).
+          ${emptyMessage}
           <button type="button" class="link search-empty-toggle" data-search-location-toggle="all">Show all Victoria</button>
         </p>
       </div>
@@ -908,6 +945,7 @@ async function renderDichotomousRoute(route, seq) {
     } else {
       dichNavigator.navigateToKey(route.keyId, { resetStack: shouldResetStack });
     }
+    syncDichNavigatorLocationFilter(dichNavigator);
 
     if (route.mode !== 'bracketed') {
       const targetLeadId = route.leadId || dichNavigator.rootNodeId;
@@ -915,7 +953,7 @@ async function renderDichotomousRoute(route, seq) {
       if (!ok) {
         dichNavigator.resetCurrentKey();
       }
-      if (dichNavigator.currentNodeId !== dichNavigator.rootNodeId) {
+      if (dichNavigator.currentNodeId !== dichNavigator.effectiveRootNodeId) {
         lastStepByKey.set(route.keyId, dichNavigator.currentNodeId);
       } else {
         lastStepByKey.delete(route.keyId);
@@ -945,6 +983,15 @@ function formatDichotomousDepth(header, mode) {
     return `Depth ${header.depth}`;
   }
   return `Depth ${header.depth} · Step ${header.step}`;
+}
+
+function renderDichotomousEmptyLocationNotice(bioregionName) {
+  return `
+    <div class="location-empty-notice">
+      <p>0 taxa remaining in <strong>${escapeHtml(bioregionName)}</strong> (available elsewhere in Victoria).</p>
+      <button type="button" class="secondary" data-clear-location="true">Clear location</button>
+    </div>
+  `;
 }
 
 function renderDichotomous(mode) {
@@ -979,7 +1026,12 @@ function renderDichotomous(mode) {
 
   const options = dichNavigator.getOptions();
   if (options.length === 0) {
-    dichElements.options.innerHTML = '<p>No leads available. Use back or restart.</p>';
+    const ctx = getActiveBioregionContext();
+    if (ctx && dichNavigator.getUnfilteredOptionsCount() > 0) {
+      dichElements.options.innerHTML = renderDichotomousEmptyLocationNotice(ctx.name);
+    } else {
+      dichElements.options.innerHTML = '<p>No leads available. Use back or restart.</p>';
+    }
     return;
   }
 
@@ -1004,6 +1056,16 @@ function renderBracketed() {
   const onPath = new Set(pathNodeIds);
   const list = dichElements.bracketed;
   list.innerHTML = '';
+
+  if (couplets.length === 0) {
+    const ctx = getActiveBioregionContext();
+    dichElements.bracketed.hidden = true;
+    dichElements.options.hidden = false;
+    dichElements.options.innerHTML = ctx
+      ? renderDichotomousEmptyLocationNotice(ctx.name)
+      : '<p>No leads available in this key.</p>';
+    return;
+  }
 
   couplets.forEach(couplet => {
     const li = document.createElement('li');
@@ -1179,7 +1241,7 @@ function handleDichotomousChoice(index) {
     return;
   }
 
-  const leadId = String(lead.id);
+  const leadId = String(dichNavigator.resolveNextLeadId(lead.id));
   navigateTo({ view: 'key', keyId: dichNavigator.currentKeyId, mode: 'interactive', leadId });
 }
 
@@ -1200,7 +1262,9 @@ function bindDichotomousControls() {
 
     const parentLeadId = dichNavigator.getParentLeadId();
     if (parentLeadId) {
-      const isRoot = parentLeadId === dichNavigator.rootNodeId;
+      const isRoot =
+        parentLeadId === dichNavigator.rootNodeId ||
+        parentLeadId === dichNavigator.effectiveRootNodeId;
       const targetRoute = {
         view: 'key',
         keyId: currentRoute.keyId,
@@ -1322,6 +1386,7 @@ async function renderMultiRoute(route, seq) {
     multiSessions.set(keyInfo.id, cached);
   }
 
+  syncMultiSessionLocationFilter(cached.session);
   multiSession = cached.session;
   multiState.currentKey = keyInfo.id;
   multiState.currentKeyInfo = keyInfo;
@@ -1331,12 +1396,16 @@ async function renderMultiRoute(route, seq) {
 }
 
 function renderMultiSummary(session, keyInfo) {
-  const totalTaxa = session.possibleTaxa.size + session.eliminatedTaxa.size;
+  const ctx = getActiveBioregionContext();
+  const totalTaxa = session.totalAvailableTaxa();
   const remaining = session.possibleTaxa.size;
   const progress = totalTaxa ? Math.round(((totalTaxa - remaining) / totalTaxa) * 100) : 0;
+  const taxaLabel = ctx
+    ? `${totalTaxa} taxa in ${escapeHtml(ctx.name)}`
+    : `${keyInfo.entities} taxa`;
   multiElements.summary.innerHTML = `
     <strong>${escapeHtml(keyInfo.title)}</strong><br/>
-    ${keyInfo.entities} taxa · ${keyInfo.characters} characters<br/>
+    ${taxaLabel} · ${keyInfo.characters} characters<br/>
     Remaining: ${remaining} (${progress}% filtered)
   `;
 }
@@ -1492,6 +1561,21 @@ function renderMultiSelections(session) {
 function renderMultiRemaining(session) {
   const { total, sample } = session.remainingTaxa();
   multiElements.remaining.innerHTML = '';
+
+  if (total === 0) {
+    const ctx = getActiveBioregionContext();
+    const unfiltered = ctx ? session.unfilteredRemainingCount() : 0;
+    if (ctx && unfiltered > 0) {
+      const notice = document.createElement('div');
+      notice.className = 'location-empty-notice';
+      notice.innerHTML = `
+        <p>0 taxa remaining in <strong>${escapeHtml(ctx.name)}</strong> (${unfiltered} elsewhere in Victoria).</p>
+        <button type="button" class="secondary" data-clear-location="true">Clear location</button>
+      `;
+      multiElements.remaining.appendChild(notice);
+      return;
+    }
+  }
 
   const summary = document.createElement('p');
   const count = document.createElement('strong');
@@ -2726,6 +2810,45 @@ let locationBioregionData = null;
 let locationControlsBound = false;
 let locationGpsBusy = false;
 
+function getActiveBioregionContext() {
+  const loc = locationTracker.getLocation();
+  if (!loc?.bioregionCode || !Array.isArray(taxonIndex?.bioregionCodes)) return null;
+  const idx = taxonIndex.bioregionCodes.indexOf(loc.bioregionCode);
+  if (idx < 0) return null;
+  return {
+    code: loc.bioregionCode,
+    name: loc.bioregionName || loc.bioregionCode,
+    bit: 1 << idx
+  };
+}
+
+function isTaxonAllowedInBioregion(taxonId, ctx) {
+  if (!ctx || !taxonId) return true;
+  const entry = taxonIndex.get(taxonId);
+  if (!entry || !entry.br) return true;
+  return (entry.br & ctx.bit) !== 0;
+}
+
+function syncMultiSessionLocationFilter(session) {
+  if (!session) return;
+  const ctx = getActiveBioregionContext();
+  if (!ctx) {
+    session.setAllowedEntities(null);
+    return;
+  }
+  session.setAllowedEntities(entity => isTaxonAllowedInBioregion(entity.taxonId, ctx));
+}
+
+function syncDichNavigatorLocationFilter(nav) {
+  if (!nav) return;
+  const ctx = getActiveBioregionContext();
+  if (!ctx) {
+    nav.setTaxonFilter(null, null);
+    return;
+  }
+  nav.setTaxonFilter(taxonId => isTaxonAllowedInBioregion(taxonId, ctx), ctx.code);
+}
+
 function setLocationFeedback(message, { isError = false } = {}) {
   const el = locationElements.feedback;
   if (!el) return;
@@ -2872,6 +2995,26 @@ function initLocation() {
     updateLocationHeader(loc);
     renderLocationStatus(loc);
     renderUnifiedSearch();
+
+    for (const cached of multiSessions.values()) {
+      syncMultiSessionLocationFilter(cached.session);
+    }
+    if (currentRoute.view === 'multi' && multiSession) {
+      renderMultiAll(multiSession);
+    }
+    if (dichNavigator) {
+      syncDichNavigatorLocationFilter(dichNavigator);
+      if (currentRoute.view === 'key') {
+        renderDichotomousRoute(currentRoute, ++routeRenderSeq);
+      }
+    }
+  });
+
+  document.addEventListener('click', event => {
+    if (event.target.closest('[data-clear-location]')) {
+      locationGpsBusy = false;
+      locationTracker.clearLocation();
+    }
   });
 
   locationElements.gpsBtn?.addEventListener('click', async () => {

@@ -50,32 +50,52 @@ function linkThroughItem(context, lead) {
 
 // Couplets are numbered depth-first, as in printed bracketed keys: the first
 // lead's branch is fully numbered before the second lead's.
-function buildBracketedKey(context) {
+// When a taxon filter is active on the navigator, leads with zero reachable
+// taxa are pruned and single-choice non-terminal branches are collapsed so all
+// remaining jumps stay valid.
+function buildBracketedKey(context, navigator = null) {
   const couplets = [];
   const numberByNode = new Map();
+  const hasFilter = Boolean(navigator?.filterFn);
+
   const isCouplet = nodeId =>
     (context.leadsByParent.get(nodeId) || []).some(lead => lead.text !== LINK_THROUGH);
 
   const visit = (nodeId, parentNumber) => {
+    const rawLeads = (context.leadsByParent.get(nodeId) || []).filter(
+      lead => lead.text !== LINK_THROUGH
+    );
+    const activeLeads = hasFilter
+      ? rawLeads.filter(lead => navigator.isLeadPresent(context, lead))
+      : rawLeads;
+    if (!activeLeads.length) return null;
+
     const number = couplets.length + 1;
     numberByNode.set(nodeId, number);
     const couplet = { number, parentNumber, nodeId, leads: [] };
     couplets.push(couplet);
 
-    for (const lead of context.leadsByParent.get(nodeId) || []) {
+    for (const lead of activeLeads) {
       const item = lead.item ? context.items.get(lead.item) || null : null;
       const entry = { leadId: lead.id, text: lead.text, item, via: null, goto: null };
       if (item) {
         entry.via = linkThroughItem(context, lead);
       } else if (isCouplet(lead.id)) {
-        visit(lead.id, number);
-        entry.goto = numberByNode.get(lead.id);
+        const targetNodeId = hasFilter
+          ? navigator.resolveAutoSkipNode(context, lead.id)
+          : lead.id;
+        const childNum = visit(targetNodeId, number);
+        entry.goto = childNum;
       }
       couplet.leads.push(entry);
     }
+    return number;
   };
 
-  visit(context.root, null);
+  const startNodeId = hasFilter
+    ? navigator.resolveAutoSkipNode(context, context.root)
+    : context.root;
+  visit(startNodeId, null);
   return { couplets, numberByNode };
 }
 
@@ -84,12 +104,136 @@ export class DichotomousNavigator {
     this.keys = keysById;
     this.startKeyId = startKeyId;
     this.stack = [];
+    this.filterFn = null;
+    this.filterKey = null;
+    this._contextCache = new Map();
+    this._keyReachCache = new Map();
+    this._nodeReachCache = new Map();
     this.reset();
+  }
+
+  setTaxonFilter(filterFn = null, filterKey = null) {
+    const nextFn = typeof filterFn === 'function' ? filterFn : null;
+    const nextKey = nextFn ? String(filterKey ?? 'custom') : null;
+    if (this.filterFn === nextFn && this.filterKey === nextKey) return;
+    this.filterFn = nextFn;
+    this.filterKey = nextKey;
+    this._keyReachCache.clear();
+    this._nodeReachCache.clear();
+  }
+
+  getContext(keyId) {
+    const id = String(keyId);
+    let ctx = this._contextCache.get(id);
+    if (!ctx) {
+      ctx = this.loadKey(id);
+      this._contextCache.set(id, ctx);
+    }
+    return ctx;
+  }
+
+  isKeyPresent(keyId, visiting = new Set()) {
+    if (!this.filterFn) return true;
+    const id = String(keyId);
+    if (this._keyReachCache.has(id)) return this._keyReachCache.get(id);
+    if (visiting.has(id)) return false;
+    if (!this.keys[id]) return true;
+
+    visiting.add(id);
+    const context = this.getContext(id);
+    const present = this.isNodePresent(context, context.root, visiting);
+    visiting.delete(id);
+
+    if (visiting.size === 0 || present) {
+      this._keyReachCache.set(id, present);
+    }
+    return present;
+  }
+
+  isLeadPresent(context, lead, visiting = new Set()) {
+    if (!this.filterFn) return true;
+    if (!lead || lead.text === LINK_THROUGH) return false;
+    const item = lead.item ? context.items.get(lead.item) : null;
+    if (item) {
+      const via = linkThroughItem(context, lead);
+      const targetKey = item.toKey || via?.toKey;
+      if (targetKey != null) {
+        return this.isKeyPresent(String(targetKey), visiting);
+      }
+      const taxonId = via?.taxonId || item.taxonId;
+      if (!taxonId) return true;
+      return Boolean(this.filterFn(taxonId));
+    }
+    return this.isNodePresent(context, lead.id, visiting);
+  }
+
+  isNodePresent(context, nodeId, visiting = new Set()) {
+    if (!this.filterFn) return true;
+    const cacheKey = `${context.keyId}:${nodeId}`;
+    if (this._nodeReachCache.has(cacheKey)) return this._nodeReachCache.get(cacheKey);
+    const children = context.leadsByParent.get(nodeId) || [];
+    let present = false;
+    for (const child of children) {
+      if (child.text === LINK_THROUGH) continue;
+      if (this.isLeadPresent(context, child, visiting)) {
+        present = true;
+        break;
+      }
+    }
+    if (visiting.size === 0 || present) {
+      this._nodeReachCache.set(cacheKey, present);
+    }
+    return present;
+  }
+
+  getNodeOptions(context, nodeId, { applyFilter = true } = {}) {
+    const raw = (context.leadsByParent.get(nodeId) || []).filter(
+      lead => lead.text !== LINK_THROUGH
+    );
+    const leads = applyFilter && this.filterFn
+      ? raw.filter(lead => this.isLeadPresent(context, lead))
+      : raw;
+    return leads.map(option => {
+      const item = option.item ? context.items.get(option.item) : null;
+      const via = item ? linkThroughItem(context, option) : null;
+      return {
+        lead: option,
+        item,
+        via,
+        hasLink: Boolean(item?.toKey || via?.toKey)
+      };
+    });
+  }
+
+  isAutoSkippableNode(context, nodeId) {
+    if (!this.filterFn) return false;
+    const opts = this.getNodeOptions(context, nodeId, { applyFilter: true });
+    return opts.length === 1 && !opts[0].item;
+  }
+
+  resolveAutoSkipNode(context, startNodeId) {
+    if (!this.filterFn) return startNodeId;
+    let nodeId = startNodeId;
+    const seen = new Set([nodeId]);
+    while (true) {
+      const opts = this.getNodeOptions(context, nodeId, { applyFilter: true });
+      if (opts.length !== 1 || opts[0].item) break;
+      const nextId = opts[0].lead.id;
+      if (seen.has(nextId)) break;
+      seen.add(nextId);
+      nodeId = nextId;
+    }
+    return nodeId;
+  }
+
+  resolveNextLeadId(leadId) {
+    const state = this.currentState();
+    return this.resolveAutoSkipNode(state.context, leadId);
   }
 
   reset() {
     this.stack = [];
-    const start = this.loadKey(this.startKeyId);
+    const start = this.getContext(this.startKeyId);
     this.pushState(start);
   }
 
@@ -102,9 +246,10 @@ export class DichotomousNavigator {
   }
 
   pushState(context) {
+    const initialLeadId = this.resolveAutoSkipNode(context, context.root);
     this.stack.push({
       context,
-      currentLeadId: context.root,
+      currentLeadId: initialLeadId,
       history: []
     });
   }
@@ -121,24 +266,23 @@ export class DichotomousNavigator {
     return this.currentState().context.root;
   }
 
+  get effectiveRootNodeId() {
+    const { context } = this.currentState();
+    return this.resolveAutoSkipNode(context, context.root);
+  }
+
   get currentNodeId() {
     return this.currentState().currentLeadId;
   }
 
   getOptions() {
     const state = this.currentState();
-    const { context, currentLeadId } = state;
-    const options = context.leadsByParent.get(currentLeadId) || [];
-    return options.map(option => {
-      const item = option.item ? context.items.get(option.item) : null;
-      const via = item ? linkThroughItem(context, option) : null;
-      return {
-        lead: option,
-        item,
-        via,
-        hasLink: Boolean(item?.toKey || via?.toKey)
-      };
-    });
+    return this.getNodeOptions(state.context, state.currentLeadId, { applyFilter: true });
+  }
+
+  getUnfilteredOptionsCount() {
+    const state = this.currentState();
+    return this.getNodeOptions(state.context, state.currentLeadId, { applyFilter: false }).length;
   }
 
   getHeader() {
@@ -161,8 +305,10 @@ export class DichotomousNavigator {
     const { context } = state;
     const rootStr = String(context.root);
     const targetStr = leadId ? String(leadId) : rootStr;
+    let resolvedNodeId;
     if (targetStr === rootStr) {
-      state.currentLeadId = context.root;
+      resolvedNodeId = this.resolveAutoSkipNode(context, context.root);
+      state.currentLeadId = resolvedNodeId;
       state.history = [];
       return true;
     }
@@ -171,23 +317,34 @@ export class DichotomousNavigator {
       return false;
     }
 
-    const ancestors = [];
-    const seen = new Set([targetStr]);
-    let cursor = targetLead;
-    while (cursor && String(cursor.parent) !== rootStr) {
-      const parentStr = String(cursor.parent);
-      if (seen.has(parentStr)) return false;
-      seen.add(parentStr);
-      const parentLead = context.leadsById.get(parentStr);
-      if (!parentLead) return false;
-      ancestors.push(parentLead.id);
-      cursor = parentLead;
-    }
-    ancestors.push(context.root);
-    ancestors.reverse();
+    resolvedNodeId = this.resolveAutoSkipNode(context, targetLead.id);
+    const resolvedLead = String(resolvedNodeId) === rootStr
+      ? null
+      : context.leadsById.get(String(resolvedNodeId));
 
-    state.currentLeadId = targetLead.id;
-    state.history = ancestors;
+    const rawAncestors = [];
+    if (resolvedLead) {
+      const seen = new Set([String(resolvedLead.id)]);
+      let cursor = resolvedLead;
+      while (cursor && String(cursor.parent) !== rootStr) {
+        const parentStr = String(cursor.parent);
+        if (seen.has(parentStr)) return false;
+        seen.add(parentStr);
+        const parentLead = context.leadsById.get(parentStr);
+        if (!parentLead) return false;
+        rawAncestors.push(parentLead.id);
+        cursor = parentLead;
+      }
+      rawAncestors.push(context.root);
+      rawAncestors.reverse();
+    }
+
+    const visibleHistory = this.filterFn
+      ? rawAncestors.filter(ancestorId => !this.isAutoSkippableNode(context, ancestorId))
+      : rawAncestors;
+
+    state.currentLeadId = resolvedNodeId;
+    state.history = visibleHistory;
     return true;
   }
 
@@ -226,14 +383,14 @@ export class DichotomousNavigator {
     }
 
     state.history.push(state.currentLeadId);
-    state.currentLeadId = lead.id;
+    state.currentLeadId = this.resolveAutoSkipNode(state.context, lead.id);
     return {
       type: 'continue'
     };
   }
 
   openKey(keyId) {
-    this.pushState(this.loadKey(String(keyId)));
+    this.pushState(this.getContext(String(keyId)));
   }
 
   hasLinkedKey(keyId) {
@@ -275,7 +432,7 @@ export class DichotomousNavigator {
 
   resetCurrentKey() {
     const state = this.currentState();
-    state.currentLeadId = state.context.root;
+    state.currentLeadId = this.resolveAutoSkipNode(state.context, state.context.root);
     state.history = [];
   }
 
@@ -291,7 +448,7 @@ export class DichotomousNavigator {
   getBracketed() {
     const { context, currentLeadId, history } = this.currentState();
     return {
-      ...buildBracketedKey(context),
+      ...buildBracketedKey(context, this),
       currentNodeId: currentLeadId,
       pathNodeIds: [...history]
     };

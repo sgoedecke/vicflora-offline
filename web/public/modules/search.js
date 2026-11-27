@@ -149,6 +149,7 @@ export function createSearchIndex(raw = {}, taxonSource = null, glossarySource =
     title: entry.title || `Key ${entry.id}`,
     scope: entry.scope || null,
     aliases: Array.isArray(entry.aliases) ? entry.aliases : [],
+    br: Number.isInteger(entry.br) ? entry.br : 0,
     _id: String(entry.id).toLowerCase(),
     _title: (entry.title || `Key ${entry.id}`).toLowerCase(),
     _scope: (entry.scope || '').toLowerCase(),
@@ -228,6 +229,8 @@ export function searchUnified(
       dichotomousKeys: [],
       taxa: [],
       glossaryTerms: [],
+      totalMatchingDichKeys: 0,
+      filteredOutDichKeys: 0,
       totalMatchingTaxa: 0,
       filteredOutTaxa: 0,
       bioregionCode: null,
@@ -277,6 +280,7 @@ export function searchUnified(
   multiScored.sort((a, b) => a.score - b.score || a.entry.title.localeCompare(b.entry.title));
 
   const dichScored = [];
+  let totalMatchingDichKeys = 0;
   for (const entry of index.dichotomousKeys) {
     let score = -1;
     if (entry._id === q) {
@@ -295,7 +299,10 @@ export function searchUnified(
       }
     }
     if (score >= 0) {
-      dichScored.push({ entry, score });
+      totalMatchingDichKeys += 1;
+      if (!filterBit || !entry.br || (entry.br & filterBit) !== 0) {
+        dichScored.push({ entry, score });
+      }
     }
   }
   dichScored.sort(
@@ -356,6 +363,7 @@ export function searchUnified(
   const dichotomousKeys = dichScored.slice(0, dichLimit).map(({ entry }) => entry);
   const taxa = taxonScored.slice(0, taxonLimit).map(({ entry }) => entry);
   const glossaryTerms = glossaryScored.slice(0, glossaryLimit).map(({ entry }) => entry);
+  const filteredOutDichKeys = filterBit ? totalMatchingDichKeys - dichScored.length : 0;
   const filteredOutTaxa = filterBit ? totalMatchingTaxa - taxonScored.length : 0;
 
   return {
@@ -364,6 +372,8 @@ export function searchUnified(
     dichotomousKeys,
     taxa,
     glossaryTerms,
+    totalMatchingDichKeys,
+    filteredOutDichKeys,
     totalMatchingTaxa,
     filteredOutTaxa,
     bioregionCode: activeBioregionCode,

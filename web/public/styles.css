@@ -1420,6 +1420,21 @@ body.lightbox-open {
   color: #b91c1c;
 }
 
+.location-empty-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.location-empty-notice p {
+  margin: 0;
+}
+
 .location-manual-section {
   display: flex;
   flex-direction: column;
@@ -1768,7 +1783,8 @@ code {
   }
 
   .photos-storage-box,
-  .location-status-box {
+  .location-status-box,
+  .location-empty-notice {
     background: rgba(30, 41, 59, 0.5);
   }
 

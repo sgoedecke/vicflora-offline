@@ -464,7 +464,7 @@ function buildSpeciesIndexAndDescriptions(
 
   // Propagate bioregion presence bitmasks upward to ancestors:
   // infraspecific -> species (parentId/children), species -> genus (name prefix),
-  // and key items -> key scope taxon (iterated to fixed point).
+  // [link through] via -> parent item, toKey -> item, and key items -> key scope taxon.
   if (codeToBit.size) {
     const genusByName = new Map();
     for (const entry of records.values()) {
@@ -473,8 +473,32 @@ function buildSpeciesIndexAndDescriptions(
       }
     }
 
+    const keyMeta = Object.values(dichotomousKeys).map(key => {
+      const itemsById = new Map((key.items || []).map(item => [item.id, item]));
+      const linkThroughPairs = [];
+      const leadsByParent = new Map();
+      for (const lead of key.leads || []) {
+        if (!leadsByParent.has(lead.parent)) leadsByParent.set(lead.parent, []);
+        leadsByParent.get(lead.parent).push(lead);
+      }
+      for (const lead of key.leads || []) {
+        if (!lead.item) continue;
+        const item = itemsById.get(lead.item);
+        if (!item?.taxonId) continue;
+        for (const child of leadsByParent.get(lead.id) || []) {
+          if (child.text === '[link through]' && child.item) {
+            const via = itemsById.get(child.item);
+            if (via?.taxonId && via.taxonId !== item.taxonId) {
+              linkThroughPairs.push([item.taxonId, via.taxonId]);
+            }
+          }
+        }
+      }
+      return { key, linkThroughPairs };
+    });
+
     let changed = true;
-    for (let iter = 0; changed && iter < 10; iter += 1) {
+    for (let iter = 0; changed && iter < 12; iter += 1) {
       changed = false;
 
       for (const entry of records.values()) {
@@ -501,7 +525,34 @@ function buildSpeciesIndexAndDescriptions(
         }
       }
 
-      for (const key of Object.values(dichotomousKeys)) {
+      for (const { key, linkThroughPairs } of keyMeta) {
+        for (const [parentTaxonId, viaTaxonId] of linkThroughPairs) {
+          const parentEntry = records.get(parentTaxonId);
+          const viaEntry = records.get(viaTaxonId);
+          if (parentEntry && viaEntry?.br && (parentEntry.br | viaEntry.br) !== parentEntry.br) {
+            parentEntry.br |= viaEntry.br;
+            changed = true;
+          }
+        }
+
+        for (const item of key.items || []) {
+          if (!item.taxonId || !item.toKey || !dichotomousKeys[item.toKey]) continue;
+          const itemEntry = records.get(item.taxonId);
+          if (!itemEntry) continue;
+          const target = dichotomousKeys[item.toKey];
+          let combined = itemEntry.br;
+          if (target.scope?.taxonId) {
+            combined |= records.get(target.scope.taxonId)?.br || 0;
+          }
+          for (const ti of target.items || []) {
+            if (ti.taxonId) combined |= records.get(ti.taxonId)?.br || 0;
+          }
+          if (combined !== itemEntry.br) {
+            itemEntry.br = combined;
+            changed = true;
+          }
+        }
+
         const scopeId = key.scope?.taxonId;
         const scopeEntry = scopeId ? records.get(scopeId) : null;
         if (!scopeEntry) continue;
@@ -713,6 +764,31 @@ async function main() {
     taxa: descriptions
   });
 
+  // Compute recursive bioregion bitmask per dichotomous key (union of items and linked sub-keys).
+  const keyMaskCache = new Map();
+  function computeDichotomousKeyMask(keyId, visiting = new Set()) {
+    const id = String(keyId);
+    if (keyMaskCache.has(id)) return keyMaskCache.get(id);
+    if (visiting.has(id)) return 0;
+    const key = dichotomous[id];
+    if (!key) return 0;
+    visiting.add(id);
+    let mask = 0;
+    for (const item of key.items || []) {
+      if (item.toKey && dichotomous[String(item.toKey)]) {
+        mask |= computeDichotomousKeyMask(item.toKey, visiting);
+      }
+      if (item.taxonId) {
+        mask |= speciesIndex[item.taxonId]?.br || 0;
+      }
+    }
+    visiting.delete(id);
+    if (visiting.size === 0) {
+      keyMaskCache.set(id, mask);
+    }
+    return mask;
+  }
+
   // Compact key directory for instant unified search (taxa come from species-index.json).
   const searchIndex = {
     multiAccessKeys: Object.entries(multi)
@@ -734,8 +810,10 @@ async function main() {
         const scopeTaxonId = dichotomous[id]?.scope?.taxonId || null;
         const scopeEntry = scopeTaxonId ? speciesIndex[scopeTaxonId] : null;
         const aliases = collectKeyAliases(title, scope, scopeEntry);
+        const br = computeDichotomousKeyMask(id);
         const out = scope ? { id, title, scope } : { id, title };
         if (aliases.length) out.aliases = aliases;
+        if (br) out.br = br;
         return out;
       })
       .sort((a, b) => {

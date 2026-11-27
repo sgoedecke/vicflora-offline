@@ -7,6 +7,7 @@ import { createNavigatorFromData, listSearchableKeys } from '../web/public/modul
 const readJSON = file => JSON.parse(readFileSync(new URL(`../web/public/data/${file}`, import.meta.url)));
 const multiBundle = readJSON('multi-keys.json');
 const dichBundle = readJSON('dichotomous-keys.json');
+const speciesBundle = readJSON('species-index.json');
 const multiKeys = multiBundle.keys;
 const dichKeys = dichBundle.keys;
 
@@ -246,4 +247,129 @@ test('"[link through]" leads continue into the single member\'s key', () => {
   assert.equal(nav.getHeader().keyId, '1914');
   assert.ok(nav.exitKey());
   assert.equal(nav.getHeader().keyId, '1904');
+});
+
+test('MultiAccessSession.setAllowedEntities filters by bioregion, preserves selections, and reports unfilteredRemainingCount', () => {
+  const acaciaKey = Object.values(multiKeys).find(k => /acacia/i.test(k.title));
+  assert.ok(acaciaKey, 'Acacia multi-access key should exist');
+  const muMBit = 1 << speciesBundle.bioregionCodes.indexOf('MuM');
+  assert.ok(muMBit > 0);
+
+  const inMuM = entity => {
+    const br = entity.taxonId ? speciesBundle.taxa[entity.taxonId]?.br || 0 : 0;
+    return !br || (br & muMBit) !== 0;
+  };
+
+  const session = new MultiAccessSession(acaciaKey);
+  assert.equal(session.possibleTaxa.size, 146);
+
+  session.setAllowedEntities(inMuM);
+  assert.equal(session.totalAvailableTaxa(), 51);
+  assert.equal(session.possibleTaxa.size, 51);
+
+  const foliage = acaciaKey.features.find(f => f.name === 'Foliage type');
+  const bipinnate = session.getStatesByCharacter(foliage.id).find(s => s.name === 'Bipinnate');
+  session.chooseState(foliage.id, bipinnate.id);
+  assert.equal(session.possibleTaxa.size, 0);
+  assert.equal(session.unfilteredRemainingCount(), 17);
+
+  // Clearing location preserves the user's Foliage type: Bipinnate selection and restores all 17 matching taxa.
+  session.setAllowedEntities(null);
+  assert.equal(session.totalAvailableTaxa(), 146);
+  assert.equal(session.possibleTaxa.size, 17);
+  assert.equal(session.selections().length, 1);
+  assert.equal(session.selections()[0].stateName, 'Bipinnate');
+});
+
+test('DichotomousNavigator bioregion filter prunes leads, auto-skips single-choice branches, and handles 0-taxa keys', () => {
+  const muMBit = 1 << speciesBundle.bioregionCodes.indexOf('MuM');
+  const inMuM = taxonId => {
+    const br = speciesBundle.taxa[taxonId]?.br || 0;
+    return !br || (br & muMBit) !== 0;
+  };
+
+  // Key 2088 (Pontederiaceae): Eichhornia crassipes is in MuM, Pontederia cordata is not.
+  const pontNav = createNavigatorFromData(dichKeys, '2088');
+  assert.equal(pontNav.getOptions().length, 2);
+  pontNav.setTaxonFilter(inMuM, 'MuM');
+  pontNav.resetCurrentKey();
+  const filteredOpts = pontNav.getOptions();
+  assert.equal(filteredOpts.length, 1);
+  assert.equal(filteredOpts[0].item?.name, 'Eichhornia');
+  assert.equal(filteredOpts[0].via?.name, 'Eichhornia crassipes');
+
+  // Key 1924 (Adiantum): all 6 species are absent from Murray Mallee -> 0 options & 0 bracketed couplets.
+  const adiantumNav = createNavigatorFromData(dichKeys, '1924');
+  adiantumNav.setTaxonFilter(inMuM, 'MuM');
+  adiantumNav.resetCurrentKey();
+  assert.equal(adiantumNav.getOptions().length, 0);
+  assert.ok(adiantumNav.getUnfilteredOptionsCount() > 0);
+  assert.equal(adiantumNav.getBracketed().couplets.length, 0);
+
+  // Clearing filter immediately restores all options and bracketed couplets.
+  adiantumNav.setTaxonFilter(null, null);
+  adiantumNav.resetCurrentKey();
+  assert.ok(adiantumNav.getOptions().length >= 2);
+  assert.ok(adiantumNav.getBracketed().couplets.length >= 2);
+
+  // Synthetic key verifying auto-skip of single-choice non-terminal couplets, clean Back, and valid bracketed jumps.
+  const synthetic = {
+    '1': {
+      title: 'Test Key',
+      root: 'r',
+      items: [
+        { id: 'iOut', name: 'Absent sp', taxonId: 't-out' },
+        { id: 'iA', name: 'Present A', taxonId: 't-a' },
+        { id: 'iB', name: 'Present B', taxonId: 't-b' },
+        { id: 'iC', name: 'Present C', taxonId: 't-c' }
+      ],
+      leads: [
+        // Root r -> l1 (non-terminal -> l2), lOut (pruned)
+        { id: 'l1', parent: 'r', text: 'Branch 1' },
+        { id: 'lOut', parent: 'r', text: 'Out of region', item: 'iOut' },
+        // l1 -> l1a (non-terminal -> l1a1/l1a2), l1b (terminal iC)
+        { id: 'l1a', parent: 'l1', text: 'Sub-branch A' },
+        { id: 'l1b', parent: 'l1', text: 'Leaf C', item: 'iC' },
+        // l1a -> l1aSkip (single present non-terminal), l1aOut (pruned)
+        { id: 'l1aSkip', parent: 'l1a', text: 'Single present branch' },
+        { id: 'l1aOut', parent: 'l1a', text: 'Another absent', item: 'iOut' },
+        // l1aSkip -> iA, iB
+        { id: 'lA', parent: 'l1aSkip', text: 'Leaf A', item: 'iA' },
+        { id: 'lB', parent: 'l1aSkip', text: 'Leaf B', item: 'iB' }
+      ]
+    }
+  };
+  const synNav = createNavigatorFromData(synthetic, '1');
+  synNav.setTaxonFilter(id => id !== 't-out', 'MuM');
+  synNav.resetCurrentKey();
+
+  // Root auto-skips l1 (only 1 present non-terminal) and lands on l1 (2 present leads: l1a & l1b).
+  assert.equal(synNav.currentNodeId, 'l1');
+  assert.equal(synNav.getParentLeadId(), null);
+  assert.equal(synNav.getOptions().length, 2);
+
+  // Choosing l1a auto-skips l1a -> l1aSkip (2 present terminal leads: iA & iB).
+  synNav.chooseOption(0);
+  assert.equal(synNav.currentNodeId, 'l1aSkip');
+  assert.deepEqual(
+    synNav.getOptions().map(o => o.item?.name),
+    ['Present A', 'Present B']
+  );
+
+  // Back returns cleanly to l1 (NOT trapped in l1a).
+  assert.equal(synNav.getParentLeadId(), 'l1');
+  assert.equal(synNav.back(), true);
+  assert.equal(synNav.currentNodeId, 'l1');
+
+  // Deep-linking to l1aSkip reconstructs visible history as ['l1'] only.
+  assert.equal(synNav.goToLead('l1aSkip'), true);
+  assert.equal(synNav.getParentLeadId(), 'l1');
+
+  // Bracketed mode collapses skipped single-choice nodes and keeps every goto valid.
+  const { couplets } = synNav.getBracketed();
+  assert.equal(couplets.length, 2);
+  assert.equal(couplets[0].nodeId, 'l1');
+  assert.equal(couplets[0].leads[0].goto, 2);
+  assert.equal(couplets[1].nodeId, 'l1aSkip');
+  assert.equal(couplets[1].parentNumber, 1);
 });

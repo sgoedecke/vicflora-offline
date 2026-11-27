@@ -180,7 +180,7 @@ test('loadSpeciesIndex preserves keys, toKey, rank, and vernacular', () => {
   assert.ok(acacia.br > 0, 'Acacia genus should inherit bioregion bitmask from its species');
 });
 
-test('searchUnified filters Taxa & Species by bioregionCode while keeping keys and glossary unfiltered', () => {
+test('searchUnified filters Taxa & Species and Dichotomous Keys by bioregionCode while keeping multi-access and glossary unfiltered', () => {
   // Unfiltered Acacia search vs Murray Mallee (MuM) filtered search:
   // Acacia genus + mallee wattles remain, while out-of-region species are filtered out.
   const allAcacia = searchUnified(searchIndex, 'Acacia', { taxonLimit: 500 });
@@ -190,23 +190,25 @@ test('searchUnified filters Taxa & Species by bioregionCode while keeping keys a
   assert.ok(mumAcacia.taxa.some(t => t.name === 'Acacia'), 'Acacia genus should propagate from Murray Mallee species');
   assert.ok(mumAcacia.taxa.length > 0 && mumAcacia.taxa.length < allAcacia.taxa.length);
   assert.equal(mumAcacia.taxa.length + mumAcacia.filteredOutTaxa, allAcacia.totalMatchingTaxa);
+  assert.ok(
+    mumAcacia.dichotomousKeys.some(k => k.title === 'Acacia'),
+    'Acacia dichotomous key should remain visible in Murray Mallee'
+  );
   assert.deepEqual(
     mumAcacia.multiAccessKeys.map(k => k.id),
     allAcacia.multiAccessKeys.map(k => k.id),
     'Multi-access keys should not be hidden by bioregion filter'
   );
-  assert.deepEqual(
-    mumAcacia.dichotomousKeys.map(k => k.id),
-    allAcacia.dichotomousKeys.map(k => k.id),
-    'Dichotomous keys should not be hidden by bioregion filter'
-  );
 
-  // Alpine-only/wet-forest genus Cyathea should be excluded in Murray Mallee, with filteredOutTaxa > 0.
-  const allCyathea = searchUnified(searchIndex, 'Cyathea');
-  const mumCyathea = searchUnified(searchIndex, 'Cyathea', { bioregionCode: 'MuM' });
-  assert.ok(allCyathea.taxa.length > 0);
-  assert.equal(mumCyathea.taxa.length, 0);
-  assert.equal(mumCyathea.filteredOutTaxa, allCyathea.totalMatchingTaxa);
+  // Wet-forest/alpine genus Adiantum should exclude both its taxa and dichotomous key in Murray Mallee.
+  const allAdiantum = searchUnified(searchIndex, 'Adiantum');
+  const mumAdiantum = searchUnified(searchIndex, 'Adiantum', { bioregionCode: 'MuM' });
+  assert.ok(allAdiantum.taxa.length > 0);
+  assert.ok(allAdiantum.dichotomousKeys.length > 0);
+  assert.equal(mumAdiantum.taxa.length, 0);
+  assert.equal(mumAdiantum.dichotomousKeys.length, 0);
+  assert.equal(mumAdiantum.filteredOutTaxa, allAdiantum.totalMatchingTaxa);
+  assert.equal(mumAdiantum.filteredOutDichKeys, allAdiantum.totalMatchingDichKeys);
 
   // Glossary terms remain unaffected when a bioregion filter is active.
   const mumGlossary = searchUnified(searchIndex, 'actinomorphic', { bioregionCode: 'MuM' });
