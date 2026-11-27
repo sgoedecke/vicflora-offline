@@ -584,8 +584,8 @@ export function createBioregionMap(bioregionData, taxonBioregions, { proseContai
   const regionsLayer = createSvgElement('g', { class: 'bioregion-layer' });
   const userLayer = createSvgElement('g', { class: 'bioregion-user-layer', hidden: 'true' });
 
-  const userHalo = createSvgElement('circle', { class: 'bioregion-user-halo', r: '10' });
-  const userDot = createSvgElement('circle', { class: 'bioregion-user-dot', r: '4.5' });
+  const userHalo = createSvgElement('circle', { class: 'bioregion-user-halo', r: '20' });
+  const userDot = createSvgElement('circle', { class: 'bioregion-user-dot', r: '9' });
   userLayer.append(userHalo, userDot);
 
   // Render absent regions first so recorded regions draw cleanly on top along shared edges.
@@ -710,8 +710,8 @@ export function createLocationPickerMap(
   const regionsLayer = createSvgElement('g', { class: 'bioregion-layer location-picker-layer' });
   const userLayer = createSvgElement('g', { class: 'bioregion-user-layer', hidden: 'true' });
 
-  const userHalo = createSvgElement('circle', { class: 'bioregion-user-halo', r: '10' });
-  const userDot = createSvgElement('circle', { class: 'bioregion-user-dot', r: '4.5' });
+  const userHalo = createSvgElement('circle', { class: 'bioregion-user-halo', r: '20' });
+  const userDot = createSvgElement('circle', { class: 'bioregion-user-dot', r: '9' });
   userLayer.append(userHalo, userDot);
 
   for (const region of regions) {

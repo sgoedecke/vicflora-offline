@@ -34,7 +34,6 @@ const locationElements = {
   headerLink: document.querySelector('#location-link'),
   headerLabel: document.querySelector('#location-link-label'),
   summary: document.querySelector('#location-current-summary'),
-  meta: document.querySelector('#location-current-meta'),
   gpsBtn: document.querySelector('#location-gps-btn'),
   clearBtn: document.querySelector('#location-clear-btn'),
   feedback: document.querySelector('#location-feedback'),
@@ -2769,19 +2768,6 @@ function renderLocationStatus(loc) {
     }
   }
 
-  if (locationElements.meta) {
-    if (loc) {
-      locationElements.meta.textContent =
-        loc.source === 'gps'
-          ? 'Set from device GPS · stored only on this device.'
-          : 'Selected on map · stored only on this device.';
-      locationElements.meta.hidden = false;
-    } else {
-      locationElements.meta.textContent = '';
-      locationElements.meta.hidden = true;
-    }
-  }
-
   if (locationElements.clearBtn) {
     locationElements.clearBtn.hidden = !loc;
   }
@@ -2859,8 +2845,8 @@ async function renderLocationRoute(seq) {
   if (locationElements.mapHost && !locationElements.mapHost.querySelector('.location-picker-card')) {
     const picker = createLocationPickerMap(data, {
       tracker: locationTracker,
-      onSelect: loc => {
-        setLocationFeedback(`Location set to ${loc.bioregionName}.`);
+      onSelect: () => {
+        setLocationFeedback('');
       },
       onOutsideClick: () => {
         setLocationFeedback('Tap inside Victoria to pick a bioregion.', { isError: true });
@@ -2908,7 +2894,7 @@ function initLocation() {
     renderLocationStatus(locationTracker.getLocation());
 
     if (result.ok) {
-      setLocationFeedback(`Location updated to ${result.location.bioregionName} via device GPS.`);
+      setLocationFeedback('');
     } else if (result.reason === 'superseded') {
       return;
     } else if (result.reason === 'denied') {
@@ -2950,7 +2936,7 @@ function initLocation() {
     locationGpsBusy = false;
     const result = locationTracker.setManualRegion(code, locationBioregionData);
     if (result.ok) {
-      setLocationFeedback(`Location set to ${result.location.bioregionName}.`);
+      setLocationFeedback('');
     }
   });
 }

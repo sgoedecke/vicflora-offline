@@ -1337,7 +1337,7 @@ body.lightbox-open {
 .bioregion-user-dot {
   fill: var(--map-user);
   stroke: #ffffff;
-  stroke-width: 2;
+  stroke-width: 3;
 }
 
 .bioregion-legend {
