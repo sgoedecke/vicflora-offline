@@ -248,6 +248,20 @@ async function run() {
     await cdp.send('Runtime.enable');
     await cdp.send('Network.enable');
 
+    // Spy on navigator.geolocation to verify GPS is NEVER requested automatically.
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        window.__geoCallCount = 0;
+        if (navigator.geolocation) {
+          const orig = navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);
+          navigator.geolocation.getCurrentPosition = (...args) => {
+            window.__geoCallCount += 1;
+            return orig(...args);
+          };
+        }
+      })();`
+    });
+
     cdp.on('Runtime.exceptionThrown', params => {
       pageErrors.push(params.exceptionDetails?.exception?.description || params.exceptionDetails?.text || 'exception');
     });
@@ -525,11 +539,117 @@ async function run() {
       assert.ok(popoverText.length > 10);
     }
 
+    // Verify geolocation was NEVER auto-prompted when rendering the species bioregion map.
+    const geoCallsBeforeOptIn = await cdp.eval(`window.__geoCallCount || 0`);
+    assert.equal(geoCallsBeforeOptIn, 0, `Expected 0 automatic geolocation calls, got ${geoCallsBeforeOptIn}`);
+
+    // 5b. Test Set my location offline: pick bioregion without GPS, verify persistence across reload, taxon dot, and clean clear.
+    console.log('5b. Testing Set my location flow offline (manual selection, persistence, taxon dot, clear)...');
+    await cdp.eval(`document.getElementById('location-link').click()`);
+    await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const view = document.getElementById('view-location');
+          const paths = document.querySelectorAll('#location-map-host svg.location-picker-svg path.location-picker-region').length;
+          const select = document.getElementById('location-region-select');
+          return view?.classList.contains('visible') && paths === 28 && select && !select.disabled ? true : null;
+        })()`),
+      { timeoutMs: 10000, label: 'offline #/location map and region selector' }
+    );
+
+    // Click directly on the offline SVG map (inside Wimmera) to verify map-tap coordinate picking.
+    await cdp.eval(`(() => {
+      const svg = document.querySelector('#location-map-host svg.location-picker-svg');
+      const path = svg.querySelector('path[data-code="Wim"]');
+      const bbox = path.getBBox();
+      const ctm = svg.getScreenCTM();
+      const pt = new DOMPoint(bbox.x + bbox.width / 2, bbox.y + bbox.height / 2).matrixTransform(ctm);
+      svg.dispatchEvent(new MouseEvent('click', { clientX: pt.x, clientY: pt.y, bubbles: true }));
+    })()`);
+
+    const locAfterMapTap = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
+          const dotHidden = document.querySelector('#location-map-host .bioregion-user-layer')?.hasAttribute('hidden');
+          const stored = localStorage.getItem('vicflora-user-location');
+          return label === 'Wimmera' && !dotHidden && stored ? { label, stored: JSON.parse(stored) } : null;
+        })()`),
+      { timeoutMs: 5000, label: 'manual map click saved Wimmera' }
+    );
+    assert.equal(locAfterMapTap.stored.source, 'manual');
+    assert.equal(locAfterMapTap.stored.bioregionCode, 'Wim');
+
+    // Select a different bioregion via the dropdown (also validates interior-point dot plotting).
+    await cdp.eval(`(() => {
+      const sel = document.getElementById('location-region-select');
+      sel.value = 'GipP';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+
+    const locAfterSelect = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
+          const summary = document.getElementById('location-current-summary')?.textContent?.trim() || '';
+          const dotHidden = document.querySelector('#location-map-host .bioregion-user-layer')?.hasAttribute('hidden');
+          const stored = localStorage.getItem('vicflora-user-location');
+          return label === 'Gippsland Plain' && !dotHidden && stored ? { label, summary, stored: JSON.parse(stored) } : null;
+        })()`),
+      { timeoutMs: 5000, label: 'manual location applied and stored' }
+    );
+    assert.equal(locAfterSelect.stored.source, 'manual');
+    assert.equal(locAfterSelect.stored.bioregionCode, 'GipP');
+
+    // Navigate back to the species profile and verify the blue user dot is shown.
+    await cdp.eval(`window.location.hash = ${JSON.stringify(`#/taxon/${richSpecies.taxonId}`)}`);
+    const taxonDotVisible = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const layer = document.querySelector('#species-detail .bioregion-user-layer');
+          return layer && !layer.hasAttribute('hidden') ? true : null;
+        })()`),
+      { timeoutMs: 5000, label: 'user location dot on taxon map' }
+    );
+    assert.equal(taxonDotVisible, true);
+
+    // Reload while still offline and verify saved location persists automatically.
+    await cdp.send('Page.reload', { ignoreCache: false });
+    const persistedAfterReload = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
+          const layer = document.querySelector('#species-detail .bioregion-user-layer');
+          return label === 'Gippsland Plain' && layer && !layer.hasAttribute('hidden') ? { label } : null;
+        })()`),
+      { timeoutMs: 15000, label: 'persisted manual location after offline reload' }
+    );
+    assert.equal(persistedAfterReload.label, 'Gippsland Plain');
+
+    // Clear location on #/location and verify clean reset.
+    await cdp.eval(`document.getElementById('location-link').click()`);
+    await waitFor(
+      () => cdp.eval(`(() => { const b = document.getElementById('location-clear-btn'); return b && !b.hidden; })()`),
+      { timeoutMs: 5000, label: 'clear location button visible' }
+    );
+    await cdp.eval(`document.getElementById('location-clear-btn').click()`);
+    const clearedState = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
+          const stored = localStorage.getItem('vicflora-user-location');
+          const geoCalls = window.__geoCallCount || 0;
+          return label === 'Set location' && stored === null ? { label, stored, geoCalls } : null;
+        })()`),
+      { timeoutMs: 5000, label: 'location cleared cleanly' }
+    );
+    assert.equal(clearedState.geoCalls, 0, 'Manual location flow must never call geolocation');
+
     // Confirm ZERO HTTP requests hit our server during the entire offline phase!
     const offlineServerHits = server.requests.slice(requestsBeforeOffline);
     assert.equal(offlineServerHits.length, 0, `Expected 0 server hits while offline, got: ${JSON.stringify(offlineServerHits)}`);
     console.log(
-      `   Offline profile OK: blob images [${profileCheck.sizes.join(', ')}], lightbox OK, bioregion SVG OK, glossary OK, 0 server hits.`
+      `   Offline profile & location OK: blob images [${profileCheck.sizes.join(', ')}], lightbox OK, bioregion SVG OK, manual location + persistence + clear OK (0 GPS prompts), 0 server hits.`
     );
 
     // 6. About controls: verify status, drop offline images, go back online, re-download.

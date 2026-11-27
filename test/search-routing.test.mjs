@@ -58,6 +58,7 @@ test('parseRoute and formatRoute round-trip all supported hash routes', () => {
       '#/glossary/juvenile%20leaves'
     ],
     ['#/about', { view: 'about' }, '#/about'],
+    ['#/location', { view: 'location' }, '#/location'],
     ['#/unknown/path', { view: 'home' }, '#/']
   ];
 

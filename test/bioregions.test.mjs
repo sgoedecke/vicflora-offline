@@ -6,10 +6,13 @@ import {
   ringToPath,
   polygonsToPath,
   projectCoords,
+  unprojectPoint,
   pointInRing,
   pointInRegion,
   findRegionAtPoint,
+  findRegionInteriorPoint,
   normalizeTaxonBioregions,
+  LOCATION_STORAGE_KEY,
   LocationTracker
 } from '../web/public/modules/bioregions.js';
 
@@ -122,41 +125,161 @@ test('summarizeTaxonBioregions filters non-present occurrences and resolves prec
   assert.equal(summarizeTaxonBioregions([]), null);
 });
 
-test('LocationTracker does not leak listeners for detached cards or failed/unsupported geolocation', async () => {
-  // Unsupported environment never retains listeners.
-  const unsupported = new LocationTracker();
-  unsupported.isSupported = () => false;
-  unsupported.subscribe(() => {}, () => true);
-  assert.equal(unsupported.listeners.size, 0);
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: k => map.delete(k),
+    _map: map
+  };
+}
 
-  // Detached cards are pruned on subsequent subscribe calls even while cached coords prevent notify().
-  const tracker = new LocationTracker();
-  tracker.isSupported = () => true;
-  tracker.coords = { lat: -37.8136, lon: 144.9631 };
-  tracker.timestamp = Date.now();
+test('unprojectPoint inverts projectCoords and findRegionInteriorPoint lands inside all 28 bioregions', () => {
+  const { projection, regions } = bioregionsData;
+
+  const sample = { lat: -37.8136, lon: 144.9631 };
+  const projected = projectCoords(sample.lat, sample.lon, projection);
+  const unprojected = unprojectPoint(projected.x, projected.y, projection);
+  assert.ok(Math.abs(unprojected.lat - sample.lat) < 1e-6);
+  assert.ok(Math.abs(unprojected.lon - sample.lon) < 1e-6);
+  assert.equal(unprojectPoint(-500, -500, projection), null);
+
+  for (const region of regions) {
+    const pt = findRegionInteriorPoint(region);
+    assert.ok(pt, `expected interior point for ${region.code}`);
+    assert.equal(pointInRegion(pt.x, pt.y, region), true, `interior point must fall inside ${region.code}`);
+    const coords = unprojectPoint(pt.x, pt.y, projection);
+    assert.ok(coords, `interior point for ${region.code} must unproject within Victoria bounds`);
+  }
+});
+
+test('LocationTracker persists manual selections, never auto-prompts GPS, handles explicit GPS opt-in, and clears cleanly', async () => {
+  const storage = createMemoryStorage();
+  let geoCalls = 0;
+  const fakeNav = {
+    geolocation: {
+      getCurrentPosition(success) {
+        geoCalls += 1;
+        success({ coords: { latitude: -37.8136, longitude: 144.9631 } });
+      }
+    }
+  };
+
+  // Creating a tracker and reading/subscribing never triggers geolocation.
+  const tracker = new LocationTracker({ storage, navigatorObj: fakeNav, windowObj: null });
+  assert.equal(tracker.getLocation(), null);
+  assert.equal(geoCalls, 0);
+
+  const updates = [];
   let firstAlive = true;
-  tracker.subscribe(() => {}, () => firstAlive);
+  tracker.subscribe(loc => updates.push(loc), () => firstAlive);
   assert.equal(tracker.listeners.size, 1);
 
+  // Manual point click inside Horsham (Wimmera).
+  const horshamPt = projectCoords(-36.7113, 142.1998, bioregionsData.projection);
+  const manualRes = tracker.setManualPoint(horshamPt.x, horshamPt.y, bioregionsData);
+  assert.equal(manualRes.ok, true);
+  assert.equal(manualRes.location.source, 'manual');
+  assert.equal(manualRes.location.bioregionCode, 'Wim');
+  assert.equal(manualRes.location.bioregionName, 'Wimmera');
+  assert.equal(geoCalls, 0);
+  assert.equal(updates.length, 1);
+
+  // Persists across reload into a fresh LocationTracker instance.
+  const reloaded = new LocationTracker({ storage, navigatorObj: fakeNav, windowObj: null });
+  assert.equal(reloaded.getLocation()?.bioregionCode, 'Wim');
+  assert.equal(reloaded.getLocation()?.source, 'manual');
+  assert.ok(Math.abs(reloaded.coords.lat - -36.7113) < 1e-4);
+
+  // Clicking outside Victoria leaves saved location untouched.
+  const outsideRes = tracker.setManualPoint(5, 5, bioregionsData);
+  assert.equal(outsideRes.ok, false);
+  assert.equal(outsideRes.reason, 'outside-victoria');
+  assert.equal(tracker.getLocation()?.bioregionCode, 'Wim');
+
+  // Manual region dropdown selection works for small/narrow regions like Wilsons Promontory.
+  const regionRes = tracker.setManualRegion('WPro', bioregionsData);
+  assert.equal(regionRes.ok, true);
+  assert.equal(regionRes.location.bioregionCode, 'WPro');
+  assert.equal(regionRes.location.bioregionName, 'Wilsons Promontory');
+
+  // Detached listener is pruned on next subscribe.
   firstAlive = false;
   tracker.subscribe(() => {}, () => true);
   assert.equal(tracker.listeners.size, 1);
 
-  // When geolocation fails and latches, existing listeners are cleared and later subscribes are ignored.
-  const failing = new LocationTracker();
-  failing.isSupported = () => true;
-  failing.acquirePosition = () => Promise.reject({ code: 1 });
-  let notified = 0;
-  failing.subscribe(() => {
-    notified += 1;
-  }, () => true);
-  assert.equal(failing.listeners.size, 1);
-  await failing.ensureLocated();
-  assert.equal(notified, 1);
-  assert.equal(failing.listeners.size, 0);
+  // Explicit GPS opt-in invokes geolocation and saves GPS location.
+  const gpsRes = await tracker.requestGpsLocation(bioregionsData);
+  assert.equal(geoCalls, 1);
+  assert.equal(gpsRes.ok, true);
+  assert.equal(gpsRes.location.source, 'gps');
+  assert.equal(gpsRes.location.bioregionCode, 'GipP');
 
-  failing.subscribe(() => {}, () => true);
-  assert.equal(failing.listeners.size, 0);
+  // Explicit GPS outside Victoria returns outside-victoria without clobbering saved location.
+  const outsideTracker = new LocationTracker({
+    storage,
+    navigatorObj: {
+      geolocation: {
+        getCurrentPosition(success) {
+          success({ coords: { latitude: -33.8688, longitude: 151.2093 } });
+        }
+      }
+    },
+    windowObj: null
+  });
+  const sydneyRes = await outsideTracker.requestGpsLocation(bioregionsData);
+  assert.equal(sydneyRes.ok, false);
+  assert.equal(sydneyRes.reason, 'outside-victoria');
+  assert.equal(outsideTracker.getLocation()?.bioregionCode, 'GipP');
+
+  // Permission denial returns reason='denied' cleanly.
+  const deniedTracker = new LocationTracker({
+    storage: createMemoryStorage(),
+    navigatorObj: {
+      geolocation: {
+        getCurrentPosition(_success, error) {
+          error({ code: 1 });
+        }
+      }
+    },
+    windowObj: null
+  });
+  const deniedRes = await deniedTracker.requestGpsLocation(bioregionsData);
+  assert.equal(deniedRes.ok, false);
+  assert.equal(deniedRes.reason, 'denied');
+
+  // Race guard: manual selection or clear while GPS is pending supersedes the stale GPS fix.
+  let resolveSlowGps;
+  const raceTracker = new LocationTracker({
+    storage: createMemoryStorage(),
+    navigatorObj: {
+      geolocation: {
+        getCurrentPosition(success) {
+          resolveSlowGps = () => success({ coords: { latitude: -37.8136, longitude: 144.9631 } });
+        }
+      }
+    },
+    windowObj: null
+  });
+  const pendingGps = raceTracker.requestGpsLocation(bioregionsData);
+  raceTracker.setManualRegion('VAlp', bioregionsData);
+  resolveSlowGps();
+  const raceResult = await pendingGps;
+  assert.equal(raceResult.ok, false);
+  assert.equal(raceResult.reason, 'superseded');
+  assert.equal(raceTracker.getLocation()?.bioregionCode, 'VAlp');
+
+  // Clearing removes both memory and localStorage state.
+  tracker.clearLocation();
+  assert.equal(tracker.getLocation(), null);
+  assert.equal(tracker.coords, null);
+  assert.equal(storage.getItem(LOCATION_STORAGE_KEY), null);
+
+  // Malformed localStorage payload is safely ignored.
+  storage.setItem(LOCATION_STORAGE_KEY, '{bad json');
+  const corruptTracker = new LocationTracker({ storage, navigatorObj: null, windowObj: null });
+  assert.equal(corruptTracker.getLocation(), null);
 });
 
 test('generated offline manifest includes bioregions module and geometry bundle', async () => {

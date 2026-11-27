@@ -62,15 +62,73 @@ header h1 {
 .header-top {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   gap: 0.75rem;
 }
 
 .header-meta {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.location-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  max-width: 11.5rem;
+  padding: 0.3rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  text-decoration: none;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.location-trigger:hover,
+.location-trigger:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+  outline: none;
+}
+
+.location-trigger.is-set {
+  border-color: rgba(37, 99, 235, 0.35);
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+}
+
+.location-trigger.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+}
+
+.location-trigger-icon {
   flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.location-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .location-trigger {
+    max-width: 8.5rem;
+    padding: 0.28rem 0.52rem;
+    font-size: 0.76rem;
+  }
 }
 
 .install-app-btn {
@@ -417,6 +475,11 @@ header h1 {
 .view-badge--glossary {
   background: rgba(180, 83, 9, 0.1);
   color: #b45309;
+}
+
+.view-badge--location {
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
 }
 
 .dich-header {
@@ -1264,8 +1327,115 @@ body.lightbox-open {
   gap: 0.32rem;
 }
 
-.bioregion-legend-user[hidden] {
+.bioregion-legend-user[hidden],
+.bioregion-location-link[hidden] {
   display: none;
+}
+
+.bioregion-location-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bioregion-location-link:hover {
+  opacity: 0.85;
+}
+
+.location-intro {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 0.94rem;
+  line-height: 1.45;
+}
+
+.location-status-box {
+  margin: 0 0 1.1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.location-current-summary {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.location-code {
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.location-status-text p + p {
+  margin: 0.3rem 0 0;
+  font-size: 0.86rem;
+}
+
+.location-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.location-feedback {
+  margin: 0.65rem 0 0;
+  font-size: 0.88rem;
+}
+
+.location-feedback.is-error {
+  color: #b91c1c;
+}
+
+.location-manual-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.location-map-hint {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.location-picker-card {
+  --map-silhouette: #dfe7f1;
+  --map-silhouette-outline: rgba(100, 116, 139, 0.55);
+  margin: 0;
+  padding: 0.45rem 0.35rem;
+}
+
+.location-picker-svg {
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+.location-picker-layer {
+  filter: drop-shadow(0 0 0.85px var(--map-silhouette-outline));
+}
+
+.location-picker-region {
+  fill: var(--map-silhouette);
+  stroke: var(--map-silhouette);
+  stroke-width: 1;
+}
+
+.location-region-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+}
+
+.location-region-field .field-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .bioregion-swatch {
@@ -1566,8 +1736,29 @@ code {
     box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
   }
 
-  .photos-storage-box {
+  .photos-storage-box,
+  .location-status-box {
     background: rgba(30, 41, 59, 0.5);
+  }
+
+  .location-trigger.is-set {
+    border-color: rgba(56, 189, 248, 0.4);
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+  }
+
+  .location-feedback.is-error {
+    color: #fca5a5;
+  }
+
+  .location-picker-card {
+    --map-silhouette: #243247;
+    --map-silhouette-outline: rgba(148, 163, 184, 0.45);
+  }
+
+  .view-badge--location {
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
   }
 
   button.danger-subtle {

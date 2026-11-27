@@ -16,6 +16,12 @@
         <div class="header-top">
           <h1><a href="#/" id="brand-home-link" class="brand-link">VicFlora Offline</a></h1>
           <div class="header-meta">
+            <a id="location-link" href="#/location" class="location-trigger" aria-label="Set my location">
+              <svg class="location-trigger-icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+                <path d="M10 2a5.5 5.5 0 0 0-5.5 5.5c0 4.05 5.5 10.5 5.5 10.5s5.5-6.45 5.5-10.5A5.5 5.5 0 0 0 10 2Zm0 7.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z" fill="currentColor" />
+              </svg>
+              <span id="location-link-label" class="location-trigger-label">Set location</span>
+            </a>
             <button id="install-app-btn" type="button" class="secondary install-app-btn" hidden>Install app</button>
           </div>
         </div>
@@ -142,6 +148,44 @@
             <span class="view-badge view-badge--glossary">Glossary</span>
           </div>
           <article id="glossary-detail" class="glossary-detail"></article>
+        </div>
+      </section>
+
+      <section id="view-location" class="view">
+        <div class="panel">
+          <div class="view-nav-bar">
+            <a href="#/" class="back-home" data-clear-search="true">← Home</a>
+            <span class="view-badge view-badge--location">Location</span>
+          </div>
+          <h2>Set my location</h2>
+          <p class="muted location-intro">
+            Choose where you are in Victoria to filter search results and show your position on species distribution maps. Saved only on this device — GPS is never requested unless you ask.
+          </p>
+
+          <div class="location-status-box">
+            <div class="location-status-text">
+              <p id="location-current-summary" class="location-current-summary">No location set.</p>
+              <p id="location-current-meta" class="muted" hidden></p>
+            </div>
+            <div class="location-status-actions">
+              <button id="location-gps-btn" type="button">Use my device GPS</button>
+              <button id="location-clear-btn" type="button" class="danger-subtle" hidden>Clear location</button>
+            </div>
+            <p id="location-feedback" class="location-feedback muted" role="status" aria-live="polite" hidden></p>
+          </div>
+
+          <div class="location-manual-section">
+            <p class="location-map-hint">Or tap anywhere on the map of Victoria to drop a pin:</p>
+            <div id="location-map-host" class="location-map-host"></div>
+            <label class="control-field select-field location-region-field">
+              <span class="field-label">Or choose a bioregion</span>
+              <span class="select-wrap">
+                <select id="location-region-select" disabled>
+                  <option value="">Loading bioregions…</option>
+                </select>
+              </span>
+            </label>
+          </div>
         </div>
       </section>
 

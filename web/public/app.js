@@ -9,7 +9,12 @@ import {
 import { Glossary } from './modules/glossary.js';
 import { PhotoStore, formatBytes } from './modules/photos.js';
 import { createDataStore, createOfflineManager, createRetryableLoader } from './modules/offline.js';
-import { createBioregionMap, ensureBioregionsLoaded } from './modules/bioregions.js';
+import {
+  createBioregionMap,
+  createLocationPickerMap,
+  ensureBioregionsLoaded,
+  locationTracker
+} from './modules/bioregions.js';
 import { parseRoute, formatRoute } from './modules/router.js';
 import { createSearchIndex, searchUnified } from './modules/search.js';
 
@@ -21,7 +26,20 @@ const views = {
   multi: document.querySelector('#view-multi'),
   taxon: document.querySelector('#view-species'),
   glossary: document.querySelector('#view-glossary'),
+  location: document.querySelector('#view-location'),
   about: document.querySelector('#view-about')
+};
+
+const locationElements = {
+  headerLink: document.querySelector('#location-link'),
+  headerLabel: document.querySelector('#location-link-label'),
+  summary: document.querySelector('#location-current-summary'),
+  meta: document.querySelector('#location-current-meta'),
+  gpsBtn: document.querySelector('#location-gps-btn'),
+  clearBtn: document.querySelector('#location-clear-btn'),
+  feedback: document.querySelector('#location-feedback'),
+  mapHost: document.querySelector('#location-map-host'),
+  regionSelect: document.querySelector('#location-region-select')
 };
 
 const searchElements = {
@@ -435,6 +453,15 @@ function setActiveView(viewName) {
   if (aboutLink) {
     aboutLink.classList.toggle('active', viewName === 'about');
   }
+  if (locationElements.headerLink) {
+    const isLocation = viewName === 'location';
+    locationElements.headerLink.classList.toggle('active', isLocation);
+    if (isLocation) {
+      locationElements.headerLink.setAttribute('aria-current', 'page');
+    } else {
+      locationElements.headerLink.removeAttribute('aria-current');
+    }
+  }
 }
 
 function applyHashChange({ recordHistory = true } = {}) {
@@ -469,6 +496,10 @@ async function renderRoute(route) {
     }
     renderOfflineCoreStatus();
     refreshPhotoStatus();
+    return;
+  }
+  if (route.view === 'location') {
+    await renderLocationRoute(seq);
     return;
   }
   if (route.view === 'key') {
@@ -2649,6 +2680,240 @@ function initPhotos() {
 }
 
 // ---------------------------------------------------------------------------
+// Set my location view & header indicator
+// ---------------------------------------------------------------------------
+
+let locationBioregionData = null;
+let locationControlsBound = false;
+let locationGpsBusy = false;
+
+function setLocationFeedback(message, { isError = false } = {}) {
+  const el = locationElements.feedback;
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.hidden = true;
+    el.classList.remove('is-error');
+    return;
+  }
+  el.textContent = message;
+  el.hidden = false;
+  el.classList.toggle('is-error', isError);
+}
+
+function updateLocationHeader(loc) {
+  const link = locationElements.headerLink;
+  const label = locationElements.headerLabel;
+  if (!link || !label) return;
+  if (loc) {
+    label.textContent = loc.bioregionName;
+    link.classList.add('is-set');
+    const sourceLabel = loc.source === 'gps' ? 'device GPS' : 'map selection';
+    link.title = `Your location: ${loc.bioregionName} (${loc.bioregionCode}, via ${sourceLabel}) — click to change`;
+    link.setAttribute('aria-label', `Location: ${loc.bioregionName}. Change location`);
+  } else {
+    label.textContent = 'Set location';
+    link.classList.remove('is-set');
+    link.title = 'Set your location in Victoria';
+    link.setAttribute('aria-label', 'Set my location');
+  }
+}
+
+function renderLocationStatus(loc) {
+  if (locationElements.summary) {
+    if (loc) {
+      locationElements.summary.innerHTML =
+        `<strong>${escapeHtml(loc.bioregionName)}</strong> <span class="location-code">(${escapeHtml(loc.bioregionCode)})</span>`;
+    } else {
+      locationElements.summary.textContent = 'No location set.';
+    }
+  }
+
+  if (locationElements.meta) {
+    if (loc) {
+      locationElements.meta.textContent =
+        loc.source === 'gps'
+          ? 'Set from device GPS · stored only on this device.'
+          : 'Selected on map · stored only on this device.';
+      locationElements.meta.hidden = false;
+    } else {
+      locationElements.meta.textContent = '';
+      locationElements.meta.hidden = true;
+    }
+  }
+
+  if (locationElements.clearBtn) {
+    locationElements.clearBtn.hidden = !loc;
+  }
+
+  if (locationElements.gpsBtn) {
+    if (!locationTracker.isSupported()) {
+      locationElements.gpsBtn.disabled = true;
+      locationElements.gpsBtn.textContent = 'GPS unavailable in this browser';
+    } else if (locationGpsBusy) {
+      locationElements.gpsBtn.disabled = true;
+      locationElements.gpsBtn.textContent = 'Locating…';
+    } else {
+      locationElements.gpsBtn.disabled = false;
+      locationElements.gpsBtn.textContent =
+        loc?.source === 'gps' ? 'Update via device GPS' : 'Use my device GPS';
+    }
+  }
+
+  if (locationElements.regionSelect && !locationElements.regionSelect.disabled) {
+    locationElements.regionSelect.value = loc?.bioregionCode || '';
+  }
+}
+
+function populateLocationRegionSelect(bioregionData) {
+  const select = locationElements.regionSelect;
+  if (!select || !bioregionData?.regions?.length) return;
+  if (select.dataset.populated === 'true') {
+    select.disabled = false;
+    select.value = locationTracker.getLocation()?.bioregionCode || '';
+    return;
+  }
+  const sorted = [...bioregionData.regions].sort((a, b) => a.name.localeCompare(b.name));
+  select.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = 'Choose a bioregion…';
+  select.append(placeholder);
+  for (const region of sorted) {
+    const opt = document.createElement('option');
+    opt.value = region.code;
+    opt.textContent = `${region.name} (${region.code})`;
+    select.append(opt);
+  }
+  select.dataset.populated = 'true';
+  select.disabled = false;
+  select.value = locationTracker.getLocation()?.bioregionCode || '';
+}
+
+async function renderLocationRoute(seq) {
+  setLocationFeedback('');
+  renderLocationStatus(locationTracker.getLocation());
+
+  if (!locationBioregionData && locationElements.mapHost && !locationElements.mapHost.querySelector('.location-picker-card')) {
+    locationElements.mapHost.innerHTML = '<p class="muted">Loading Victoria bioregion map…</p>';
+  }
+
+  const data = await ensureBioregionsLoaded(() => dataStore.readResponse('bioregions'));
+  if (seq !== routeRenderSeq) return;
+
+  if (!data?.regions?.length || !data?.projection) {
+    if (locationElements.mapHost) {
+      const msg =
+        navigator.onLine === false
+          ? 'Offline — bioregion map data has not finished downloading yet. Reconnect to load.'
+          : 'Could not load Victoria bioregion map data.';
+      locationElements.mapHost.innerHTML =
+        `<p>${escapeHtml(msg)} <button type="button" class="secondary" data-offline-retry="true">Retry</button></p>`;
+    }
+    return;
+  }
+
+  locationBioregionData = data;
+  populateLocationRegionSelect(data);
+
+  if (locationElements.mapHost && !locationElements.mapHost.querySelector('.location-picker-card')) {
+    const picker = createLocationPickerMap(data, {
+      tracker: locationTracker,
+      onSelect: loc => {
+        setLocationFeedback(`Location set to ${loc.bioregionName}.`);
+      },
+      onOutsideClick: () => {
+        setLocationFeedback('Tap inside Victoria to pick a bioregion.', { isError: true });
+      }
+    });
+    if (picker) {
+      locationElements.mapHost.replaceChildren(picker);
+    }
+  }
+  renderLocationStatus(locationTracker.getLocation());
+}
+
+function initLocation() {
+  if (locationControlsBound) return;
+  locationControlsBound = true;
+
+  const initial = locationTracker.getLocation();
+  updateLocationHeader(initial);
+  renderLocationStatus(initial);
+
+  locationTracker.subscribe(loc => {
+    updateLocationHeader(loc);
+    renderLocationStatus(loc);
+  });
+
+  locationElements.gpsBtn?.addEventListener('click', async () => {
+    if (locationGpsBusy) return;
+    locationGpsBusy = true;
+    setLocationFeedback('Requesting GPS location from your device…');
+    renderLocationStatus(locationTracker.getLocation());
+
+    let data = locationBioregionData;
+    if (!data) {
+      data = await ensureBioregionsLoaded(() => dataStore.readResponse('bioregions'));
+      if (data?.regions?.length) {
+        locationBioregionData = data;
+        populateLocationRegionSelect(data);
+      }
+    }
+
+    const result = await locationTracker.requestGpsLocation(data);
+    locationGpsBusy = false;
+    renderLocationStatus(locationTracker.getLocation());
+
+    if (result.ok) {
+      setLocationFeedback(`Location updated to ${result.location.bioregionName} via device GPS.`);
+    } else if (result.reason === 'superseded') {
+      return;
+    } else if (result.reason === 'denied') {
+      setLocationFeedback(
+        'Location permission was denied. You can still tap the map or choose a bioregion below.',
+        { isError: true }
+      );
+    } else if (result.reason === 'outside-victoria') {
+      setLocationFeedback(
+        'Your GPS position appears to be outside Victoria. Tap the map or choose a bioregion instead.',
+        { isError: true }
+      );
+    } else if (result.reason === 'timeout') {
+      setLocationFeedback('GPS timed out. Try again or tap the map below.', { isError: true });
+    } else if (result.reason === 'unavailable') {
+      setLocationFeedback(
+        'Could not determine your device location. Tap the map or choose a bioregion below.',
+        { isError: true }
+      );
+    } else if (result.reason === 'no-map-data') {
+      setLocationFeedback(
+        'Bioregion map data is still loading. Try again once offline data is ready.',
+        { isError: true }
+      );
+    } else {
+      setLocationFeedback('Could not read device location. Tap the map below instead.', { isError: true });
+    }
+  });
+
+  locationElements.clearBtn?.addEventListener('click', () => {
+    locationGpsBusy = false;
+    locationTracker.clearLocation();
+    setLocationFeedback('Saved location cleared.');
+  });
+
+  locationElements.regionSelect?.addEventListener('change', event => {
+    const code = event.target.value;
+    if (!code || !locationBioregionData) return;
+    locationGpsBusy = false;
+    const result = locationTracker.setManualRegion(code, locationBioregionData);
+    if (result.ok) {
+      setLocationFeedback(`Location set to ${result.location.bioregionName}.`);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Boot & offline recovery
 // ---------------------------------------------------------------------------
 
@@ -2687,11 +2952,15 @@ function retryMissingViewData({ retryIfInFlight = false } = {}) {
   if (currentRoute.view === 'taxon' && currentSpeciesId && !descriptionsLoader.isCompleted()) {
     renderRoute(currentRoute);
   }
+  if (currentRoute.view === 'location' && !locationBioregionData) {
+    renderRoute(currentRoute);
+  }
 }
 
 function init() {
   initUnifiedSearch();
   initInstallPrompt();
+  initLocation();
   initSpeciesLinks();
   initPhotos();
   initGlossary();

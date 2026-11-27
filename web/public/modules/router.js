@@ -45,6 +45,10 @@ export function parseRoute(hash) {
     return { view: 'about' };
   }
 
+  if (section === 'location') {
+    return { view: 'location' };
+  }
+
   return { view: 'home' };
 }
 
@@ -78,6 +82,10 @@ export function formatRoute(route) {
 
   if (route.view === 'about') {
     return '#/about';
+  }
+
+  if (route.view === 'location') {
+    return '#/location';
   }
 
   return '#/';
