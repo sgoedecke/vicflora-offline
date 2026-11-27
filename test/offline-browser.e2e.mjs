@@ -626,12 +626,58 @@ async function run() {
     );
     assert.equal(persistedAfterReload.label, 'Gippsland Plain');
 
-    // Clear location on #/location and verify clean reset.
+    // Verify unified search filters taxa by the saved bioregion and provides a one-tap "Show all Victoria" toggle.
     await cdp.eval(`document.getElementById('location-link').click()`);
     await waitFor(
-      () => cdp.eval(`(() => { const b = document.getElementById('location-clear-btn'); return b && !b.hidden; })()`),
-      { timeoutMs: 5000, label: 'clear location button visible' }
+      () => cdp.eval(`(() => { const s = document.getElementById('location-region-select'); return s && !s.disabled; })()`),
+      { timeoutMs: 5000, label: 'location select ready for MuM search filter check' }
     );
+    await cdp.eval(`(() => {
+      const sel = document.getElementById('location-region-select');
+      sel.value = 'MuM';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () => cdp.eval(`document.getElementById('location-link-label')?.textContent?.trim() === 'Murray Mallee'`),
+      { timeoutMs: 5000, label: 'location changed to Murray Mallee' }
+    );
+
+    // Search "Cyathea" (tree ferns absent from Murray Mallee) -> 0 taxa in Murray Mallee, with Show all Victoria button.
+    await cdp.eval(`(() => {
+      const input = document.getElementById('unified-search');
+      input.focus();
+      input.value = 'Cyathea';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const filteredEmpty = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const box = document.getElementById('unified-search-results');
+          if (!box || box.hidden) return null;
+          const taxaLinks = box.querySelectorAll('a.search-result-item[href^="#/taxon/"]').length;
+          const toggle = box.querySelector('[data-search-location-toggle="all"]');
+          const text = box.textContent || '';
+          return toggle && /No taxa in Murray Mallee/i.test(text) ? { taxaLinks, text } : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Murray Mallee filtered-empty state for Cyathea' }
+    );
+    assert.equal(filteredEmpty.taxaLinks, 0);
+
+    // Click "Show all Victoria" -> Cyathea taxa appear and toggle flips to "Filter to Murray Mallee".
+    await cdp.eval(`document.querySelector('#unified-search-results [data-search-location-toggle="all"]').click()`);
+    const unfilteredShown = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const box = document.getElementById('unified-search-results');
+          const taxaLinks = box?.querySelectorAll('a.search-result-item[href^="#/taxon/"]').length || 0;
+          const refilterBtn = box?.querySelector('[data-search-location-toggle="region"]');
+          return taxaLinks > 0 && refilterBtn ? { taxaLinks } : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Show all Victoria toggle restores Cyathea taxa' }
+    );
+    assert.ok(unfilteredShown.taxaLinks > 0);
+
+    // Clear location on #/location and verify clean reset (also re-renders search without location filter).
     await cdp.eval(`document.getElementById('location-clear-btn').click()`);
     const clearedState = await waitFor(
       () =>
@@ -639,11 +685,13 @@ async function run() {
           const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
           const stored = localStorage.getItem('vicflora-user-location');
           const geoCalls = window.__geoCallCount || 0;
-          return label === 'Set location' && stored === null ? { label, stored, geoCalls } : null;
+          const hasFilterToggle = Boolean(document.querySelector('#unified-search-results [data-search-location-toggle]'));
+          return label === 'Set location' && stored === null && !hasFilterToggle ? { label, stored, geoCalls } : null;
         })()`),
       { timeoutMs: 5000, label: 'location cleared cleanly' }
     );
     assert.equal(clearedState.geoCalls, 0, 'Manual location flow must never call geolocation');
+    await cdp.eval(`document.getElementById('unified-search-clear').click()`);
 
     // Confirm ZERO HTTP requests hit our server during the entire offline phase!
     const offlineServerHits = server.requests.slice(requestsBeforeOffline);

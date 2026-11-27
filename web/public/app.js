@@ -146,6 +146,7 @@ let previousRoute = null;
 let hasInAppHistory = false;
 let floatingSearchOpen = false;
 let activeSearchIndex = -1;
+let searchIgnoreLocationFilter = false;
 
 const READY_MESSAGE = 'Ready to use offline. Add to Home Screen for easy access.';
 const READY_INSTALLED_MESSAGE = 'Ready to use offline.';
@@ -546,10 +547,13 @@ function formatRankBadge(rank) {
   return normalized.charAt(0).toUpperCase() + normalized.slice(1);
 }
 
-function renderSearchGroup(title, itemsHtml) {
+function renderSearchGroup(title, itemsHtml, actionHtml = '') {
   return `
     <div class="search-group">
-      <div class="search-group-header"><span>${escapeHtml(title)}</span></div>
+      <div class="search-group-header">
+        <span>${escapeHtml(title)}</span>
+        ${actionHtml}
+      </div>
       <ul class="search-group-list" role="presentation">${itemsHtml}</ul>
     </div>
   `;
@@ -601,14 +605,18 @@ function renderUnifiedSearch() {
     return;
   }
 
-  const { multiAccessKeys, dichotomousKeys, taxa, glossaryTerms } = searchUnified(
+  const userLoc = locationTracker.getLocation();
+  const activeBioregionCode = userLoc && !searchIgnoreLocationFilter ? userLoc.bioregionCode : null;
+
+  const { multiAccessKeys, dichotomousKeys, taxa, glossaryTerms, filteredOutTaxa } = searchUnified(
     unifiedSearchIndex,
     trimmed,
     {
       multiLimit: 5,
       dichLimit: 8,
       taxonLimit: 20,
-      glossaryLimit: 8
+      glossaryLimit: 8,
+      bioregionCode: activeBioregionCode
     }
   );
 
@@ -680,7 +688,30 @@ function renderUnifiedSearch() {
         `;
       })
       .join('');
-    groups.push(renderSearchGroup(`Taxa & Species (${taxa.length})`, items));
+
+    let groupTitle = `Taxa & Species (${taxa.length})`;
+    let actionHtml = '';
+    if (userLoc && activeBioregionCode) {
+      groupTitle = `Taxa & Species in ${userLoc.bioregionName} (${taxa.length})`;
+      const moreLabel = filteredOutTaxa > 0 ? `Show all Victoria (+${filteredOutTaxa})` : 'Show all Victoria';
+      actionHtml = `<button type="button" class="search-filter-toggle" data-search-location-toggle="all">${escapeHtml(moreLabel)}</button>`;
+    } else if (userLoc && searchIgnoreLocationFilter) {
+      actionHtml = `<button type="button" class="search-filter-toggle" data-search-location-toggle="region">Filter to ${escapeHtml(userLoc.bioregionName)}</button>`;
+    }
+    groups.push(renderSearchGroup(groupTitle, items, actionHtml));
+  } else if (userLoc && activeBioregionCode && filteredOutTaxa > 0) {
+    const emptyTaxaNote = `
+      <div class="search-group">
+        <div class="search-group-header">
+          <span>${escapeHtml(`Taxa & Species in ${userLoc.bioregionName} (0)`)}</span>
+        </div>
+        <p class="search-empty search-empty--filtered">
+          No taxa in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutTaxa} in Victoria).
+          <button type="button" class="link search-empty-toggle" data-search-location-toggle="all">Show all Victoria</button>
+        </p>
+      </div>
+    `;
+    groups.push(emptyTaxaNote);
   }
 
   if (glossaryTerms.length) {
@@ -706,7 +737,7 @@ function renderUnifiedSearch() {
 
   if (!groups.length) {
     searchElements.results.innerHTML =
-      `<p class="search-empty">No keys or taxa matching “${escapeHtml(trimmed)}”.</p>`;
+      `<p class="search-empty">No keys, taxa, or glossary terms matching “${escapeHtml(trimmed)}”.</p>`;
     activeSearchIndex = -1;
     return;
   }
@@ -719,6 +750,7 @@ function clearUnifiedSearch({ focus = false } = {}) {
   searchElements.input.value = '';
   floatingSearchOpen = false;
   activeSearchIndex = -1;
+  searchIgnoreLocationFilter = false;
   renderUnifiedSearch();
   if (focus) searchElements.input.focus();
 }
@@ -785,6 +817,14 @@ function initUnifiedSearch() {
   });
 
   searchElements.results.addEventListener('click', event => {
+    const toggleBtn = event.target.closest('[data-search-location-toggle]');
+    if (toggleBtn) {
+      event.preventDefault();
+      event.stopPropagation();
+      searchIgnoreLocationFilter = toggleBtn.dataset.searchLocationToggle === 'all';
+      renderUnifiedSearch();
+      return;
+    }
     const link = event.target.closest('.search-result-item');
     if (link) {
       const href = link.getAttribute('href');
@@ -2842,8 +2882,10 @@ function initLocation() {
   renderLocationStatus(initial);
 
   locationTracker.subscribe(loc => {
+    searchIgnoreLocationFilter = false;
     updateLocationHeader(loc);
     renderLocationStatus(loc);
+    renderUnifiedSearch();
   });
 
   locationElements.gpsBtn?.addEventListener('click', async () => {

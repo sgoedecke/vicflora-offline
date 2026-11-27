@@ -156,6 +156,13 @@ export function createSearchIndex(raw = {}, taxonSource = null, glossarySource =
   }));
 
   const rawTaxa = taxonSource != null ? normalizeTaxaEntries(taxonSource) : normalizeTaxaEntries(raw.taxa);
+  const bioregionCodes = Array.isArray(taxonSource?.bioregionCodes)
+    ? [...taxonSource.bioregionCodes]
+    : Array.isArray(raw?.bioregionCodes)
+      ? [...raw.bioregionCodes]
+      : [];
+  const bioregionBitByCode = new Map(bioregionCodes.map((code, idx) => [String(code), 1 << idx]));
+
   const taxa = rawTaxa.map(entry => {
     const vernacular = entry.vernacular || null;
     const vernaculars = Array.isArray(entry.vernaculars) ? entry.vernaculars.filter(Boolean) : [];
@@ -172,6 +179,7 @@ export function createSearchIndex(raw = {}, taxonSource = null, glossarySource =
       rank: entry.rank || null,
       toKey: entry.toKey ? String(entry.toKey) : null,
       keys: Array.isArray(entry.keys) ? entry.keys.map(String) : [],
+      br: Number.isInteger(entry.br) ? entry.br : 0,
       _name: (entry.name || '').toLowerCase(),
       _vernacular: (vernacular || '').toLowerCase(),
       _commonFields: allCommon
@@ -199,6 +207,8 @@ export function createSearchIndex(raw = {}, taxonSource = null, glossarySource =
     dichotomousKeys,
     taxa,
     glossaryTerms,
+    bioregionCodes,
+    bioregionBitByCode,
     multiKeyById,
     dichKeyById,
     taxonById
@@ -208,7 +218,7 @@ export function createSearchIndex(raw = {}, taxonSource = null, glossarySource =
 export function searchUnified(
   index,
   query,
-  { multiLimit = 5, dichLimit = 8, taxonLimit = 20, glossaryLimit = 8 } = {}
+  { multiLimit = 5, dichLimit = 8, taxonLimit = 20, glossaryLimit = 8, bioregionCode = null } = {}
 ) {
   const q = normalizeQuery(query);
   if (!index || q.length < 2) {
@@ -218,9 +228,15 @@ export function searchUnified(
       dichotomousKeys: [],
       taxa: [],
       glossaryTerms: [],
+      totalMatchingTaxa: 0,
+      filteredOutTaxa: 0,
+      bioregionCode: null,
       total: 0
     };
   }
+
+  const filterBit = bioregionCode ? index.bioregionBitByCode?.get(String(bioregionCode)) || 0 : 0;
+  const activeBioregionCode = filterBit ? String(bioregionCode) : null;
 
   const alts = singularVariants(q);
   const tokens = q.split(' ').filter(Boolean);
@@ -290,6 +306,7 @@ export function searchUnified(
   );
 
   const taxonScored = [];
+  let totalMatchingTaxa = 0;
   for (const entry of index.taxa) {
     const nameScore = scoreField(entry._name, q, alts, tokens);
     const vernMatch = bestCommonScore(entry._commonFields);
@@ -310,10 +327,13 @@ export function searchUnified(
       }
     }
     if (score >= 0) {
-      taxonScored.push({
-        entry: matchedVernacular ? { ...entry, matchedVernacular } : entry,
-        score
-      });
+      totalMatchingTaxa += 1;
+      if (!filterBit || (entry.br & filterBit) !== 0) {
+        taxonScored.push({
+          entry: matchedVernacular ? { ...entry, matchedVernacular } : entry,
+          score
+        });
+      }
     }
   }
   taxonScored.sort((a, b) => a.score - b.score || a.entry.name.localeCompare(b.entry.name));
@@ -336,6 +356,7 @@ export function searchUnified(
   const dichotomousKeys = dichScored.slice(0, dichLimit).map(({ entry }) => entry);
   const taxa = taxonScored.slice(0, taxonLimit).map(({ entry }) => entry);
   const glossaryTerms = glossaryScored.slice(0, glossaryLimit).map(({ entry }) => entry);
+  const filteredOutTaxa = filterBit ? totalMatchingTaxa - taxonScored.length : 0;
 
   return {
     query: q,
@@ -343,6 +364,9 @@ export function searchUnified(
     dichotomousKeys,
     taxa,
     glossaryTerms,
+    totalMatchingTaxa,
+    filteredOutTaxa,
+    bioregionCode: activeBioregionCode,
     total: multiAccessKeys.length + dichotomousKeys.length + taxa.length + glossaryTerms.length
   };
 }

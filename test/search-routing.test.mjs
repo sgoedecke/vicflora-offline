@@ -171,10 +171,46 @@ test('unified search expands common names across punctuation, alternates, and ke
 
 test('loadSpeciesIndex preserves keys, toKey, rank, and vernacular', () => {
   assert.equal(taxonIndex.size, 8049);
+  assert.equal(speciesIndexRaw.bioregionCodes.length, 28);
+  assert.equal(taxonIndex.bioregionCodes.length, 28);
   const acacia = [...taxonIndex.values()].find(t => t.name === 'Acacia');
   assert.ok(acacia, 'Acacia genus entry should exist');
   assert.ok(acacia.toKey, 'Acacia genus should link to its dichotomous key');
   assert.ok(acacia.keys.length > 0, 'Acacia genus should record parent keys');
+  assert.ok(acacia.br > 0, 'Acacia genus should inherit bioregion bitmask from its species');
+});
+
+test('searchUnified filters Taxa & Species by bioregionCode while keeping keys and glossary unfiltered', () => {
+  // Unfiltered Acacia search vs Murray Mallee (MuM) filtered search:
+  // Acacia genus + mallee wattles remain, while out-of-region species are filtered out.
+  const allAcacia = searchUnified(searchIndex, 'Acacia', { taxonLimit: 500 });
+  const mumAcacia = searchUnified(searchIndex, 'Acacia', { taxonLimit: 500, bioregionCode: 'MuM' });
+
+  assert.equal(mumAcacia.bioregionCode, 'MuM');
+  assert.ok(mumAcacia.taxa.some(t => t.name === 'Acacia'), 'Acacia genus should propagate from Murray Mallee species');
+  assert.ok(mumAcacia.taxa.length > 0 && mumAcacia.taxa.length < allAcacia.taxa.length);
+  assert.equal(mumAcacia.taxa.length + mumAcacia.filteredOutTaxa, allAcacia.totalMatchingTaxa);
+  assert.deepEqual(
+    mumAcacia.multiAccessKeys.map(k => k.id),
+    allAcacia.multiAccessKeys.map(k => k.id),
+    'Multi-access keys should not be hidden by bioregion filter'
+  );
+  assert.deepEqual(
+    mumAcacia.dichotomousKeys.map(k => k.id),
+    allAcacia.dichotomousKeys.map(k => k.id),
+    'Dichotomous keys should not be hidden by bioregion filter'
+  );
+
+  // Alpine-only/wet-forest genus Cyathea should be excluded in Murray Mallee, with filteredOutTaxa > 0.
+  const allCyathea = searchUnified(searchIndex, 'Cyathea');
+  const mumCyathea = searchUnified(searchIndex, 'Cyathea', { bioregionCode: 'MuM' });
+  assert.ok(allCyathea.taxa.length > 0);
+  assert.equal(mumCyathea.taxa.length, 0);
+  assert.equal(mumCyathea.filteredOutTaxa, allCyathea.totalMatchingTaxa);
+
+  // Glossary terms remain unaffected when a bioregion filter is active.
+  const mumGlossary = searchUnified(searchIndex, 'actinomorphic', { bioregionCode: 'MuM' });
+  assert.equal(mumGlossary.glossaryTerms[0]?.name, 'actinomorphic');
 });
 
 test('DichotomousNavigator.goToLead deep-links to any step and reconstructs parent history', () => {

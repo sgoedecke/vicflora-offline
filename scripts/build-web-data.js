@@ -319,8 +319,14 @@ function hasOwnDescriptionHtml(html) {
   return Boolean(html && /class="description"/.test(html));
 }
 
-function buildSpeciesIndexAndDescriptions(dichotomousKeys, multiKeys, rawDescriptionsTaxa) {
+function buildSpeciesIndexAndDescriptions(
+  dichotomousKeys,
+  multiKeys,
+  rawDescriptionsTaxa,
+  bioregionCodes = []
+) {
   const records = new Map();
+  const codeToBit = new Map(bioregionCodes.map((code, idx) => [code, 1 << idx]));
 
   function ensureRecord(id, name = '') {
     let entry = records.get(id);
@@ -336,7 +342,8 @@ function buildSpeciesIndexAndDescriptions(dichotomousKeys, multiKeys, rawDescrip
         hasOwnDesc: false,
         soleChildId: null,
         toKey: null,
-        keys: []
+        keys: [],
+        br: 0
       };
       records.set(id, entry);
     } else if (!entry.name && name) {
@@ -369,8 +376,9 @@ function buildSpeciesIndexAndDescriptions(dichotomousKeys, multiKeys, rawDescrip
   const slimDescriptions = {};
   for (const [id, taxon] of Object.entries(rawDescriptionsTaxa || {})) {
     const cleanHtml = taxon?.html ? stripInaccessibleFigureRefs(taxon.html) : null;
+    let entry = null;
     if (taxon?.name) {
-      const entry = ensureRecord(id, taxon.name);
+      entry = ensureRecord(id, taxon.name);
       entry.name = taxon.name;
       if (taxon.vernacular) entry.vernacular = taxon.vernacular;
       if (Array.isArray(taxon.vernaculars) && taxon.vernaculars.length) {
@@ -380,7 +388,7 @@ function buildSpeciesIndexAndDescriptions(dichotomousKeys, multiKeys, rawDescrip
       if (taxon.parentId) entry.parentId = taxon.parentId;
       entry.hasOwnDesc = hasOwnDescriptionHtml(cleanHtml);
     } else if (records.has(id)) {
-      const entry = records.get(id);
+      entry = records.get(id);
       if (taxon?.vernacular) entry.vernacular = taxon.vernacular;
       if (Array.isArray(taxon?.vernaculars) && taxon.vernaculars.length) {
         entry.vernaculars = taxon.vernaculars.filter(Boolean);
@@ -388,6 +396,17 @@ function buildSpeciesIndexAndDescriptions(dichotomousKeys, multiKeys, rawDescrip
       if (taxon?.rank) entry.rank = taxon.rank;
       if (taxon?.parentId) entry.parentId = taxon.parentId;
       entry.hasOwnDesc = hasOwnDescriptionHtml(cleanHtml);
+    }
+
+    if (entry && taxon?.bioregions && codeToBit.size) {
+      let mask = 0;
+      for (const list of [taxon.bioregions.n, taxon.bioregions.i, taxon.bioregions.u]) {
+        for (const code of list || []) {
+          const bit = codeToBit.get(code);
+          if (bit) mask |= bit;
+        }
+      }
+      entry.br |= mask;
     }
 
     const descOut = {};
@@ -443,6 +462,63 @@ function buildSpeciesIndexAndDescriptions(dichotomousKeys, multiKeys, rawDescrip
     }
   }
 
+  // Propagate bioregion presence bitmasks upward to ancestors:
+  // infraspecific -> species (parentId/children), species -> genus (name prefix),
+  // and key items -> key scope taxon (iterated to fixed point).
+  if (codeToBit.size) {
+    const genusByName = new Map();
+    for (const entry of records.values()) {
+      if (entry.rank === 'GENUS' && entry.name) {
+        genusByName.set(entry.name, entry.id);
+      }
+    }
+
+    let changed = true;
+    for (let iter = 0; changed && iter < 10; iter += 1) {
+      changed = false;
+
+      for (const entry of records.values()) {
+        if (!entry.br) continue;
+
+        if (entry.parentId) {
+          const parent = records.get(entry.parentId);
+          if (parent && (parent.br | entry.br) !== parent.br) {
+            parent.br |= entry.br;
+            changed = true;
+          }
+        }
+
+        if (entry.name) {
+          const firstWord = entry.name.split(/\s+/)[0];
+          const genusId = genusByName.get(firstWord);
+          if (genusId && genusId !== entry.id) {
+            const genus = records.get(genusId);
+            if (genus && (genus.br | entry.br) !== genus.br) {
+              genus.br |= entry.br;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      for (const key of Object.values(dichotomousKeys)) {
+        const scopeId = key.scope?.taxonId;
+        const scopeEntry = scopeId ? records.get(scopeId) : null;
+        if (!scopeEntry) continue;
+        let combined = scopeEntry.br;
+        for (const item of key.items || []) {
+          if (!item.taxonId) continue;
+          const itemEntry = records.get(item.taxonId);
+          if (itemEntry?.br) combined |= itemEntry.br;
+        }
+        if (combined !== scopeEntry.br) {
+          scopeEntry.br = combined;
+          changed = true;
+        }
+      }
+    }
+  }
+
   for (const entry of records.values()) {
     if (entry.children.length > 1) {
       entry.children.sort((a, b) =>
@@ -479,10 +555,11 @@ function buildSpeciesIndexAndDescriptions(dichotomousKeys, multiKeys, rawDescrip
     if (entry.soleChildId) out.soleChildId = entry.soleChildId;
     if (entry.toKey) out.toKey = entry.toKey;
     if (entry.keys.length) out.keys = entry.keys;
+    if (entry.br) out.br = entry.br;
     compactIndex[id] = out;
   }
 
-  return { speciesIndex: compactIndex, descriptions: slimDescriptions };
+  return { speciesIndex: compactIndex, descriptions: slimDescriptions, bioregionCodes };
 }
 
 function compilePhotosIndex(rawIndex) {
@@ -607,6 +684,14 @@ async function main() {
     keys: multi
   });
 
+  // Bioregion map geometry (see scripts/fetch-bioregions.js), minified.
+  const bioregionsPath = path.join(root, 'vicflora-data', 'bioregions.json');
+  const bioregionsData = (await fileExists(bioregionsPath))
+    ? await loadJSON(bioregionsPath)
+    : { regions: [] };
+  const bioregionCodes = (bioregionsData.regions || []).map(r => r.code).filter(Boolean);
+  await writeJSON(path.join(webDataDir, 'bioregions.json'), bioregionsData);
+
   // Build lightweight species-index.json + slimmed minified descriptions.json.
   // Keep generated bundles deterministic (no build-time timestamps) so unchanged data hashes stay stable.
   const descriptionsPath = path.join(root, 'vicflora-data', 'taxon-descriptions.json');
@@ -616,9 +701,11 @@ async function main() {
   const { speciesIndex, descriptions } = buildSpeciesIndexAndDescriptions(
     dichotomous,
     multi,
-    rawDescriptions.taxa || {}
+    rawDescriptions.taxa || {},
+    bioregionCodes
   );
   await writeJSON(path.join(webDataDir, 'species-index.json'), {
+    bioregionCodes,
     taxa: speciesIndex
   });
   await writeJSON(path.join(webDataDir, 'descriptions.json'), {
@@ -671,14 +758,6 @@ async function main() {
     await writeJSON(path.join(webDataDir, 'glossary.json'), cleanedGlossary);
   } else {
     await writeJSON(path.join(webDataDir, 'glossary.json'), []);
-  }
-
-  // Bioregion map geometry (see scripts/fetch-bioregions.js), minified.
-  const bioregionsPath = path.join(root, 'vicflora-data', 'bioregions.json');
-  if (await fileExists(bioregionsPath)) {
-    await writeJSON(path.join(webDataDir, 'bioregions.json'), await loadJSON(bioregionsPath));
-  } else {
-    await writeJSON(path.join(webDataDir, 'bioregions.json'), { regions: [] });
   }
 
   // Species photo shards and normalized index (see scripts/fetch-photos.js).

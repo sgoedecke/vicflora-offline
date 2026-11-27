@@ -14,6 +14,7 @@ export function taxonUrlFromId(taxonId) {
 export function loadSpeciesIndex(bundle) {
   const taxa = bundle?.taxa || bundle || {};
   const index = new Map();
+  index.bioregionCodes = Array.isArray(bundle?.bioregionCodes) ? [...bundle.bioregionCodes] : [];
   for (const [id, raw] of Object.entries(taxa)) {
     if (!raw || typeof raw !== 'object') continue;
     index.set(id, {
@@ -27,7 +28,8 @@ export function loadSpeciesIndex(bundle) {
       hasOwnDesc: Boolean(raw.hasOwnDesc),
       soleChildId: raw.soleChildId || null,
       toKey: raw.toKey ? String(raw.toKey) : null,
-      keys: Array.isArray(raw.keys) ? raw.keys : []
+      keys: Array.isArray(raw.keys) ? raw.keys : [],
+      br: Number.isInteger(raw.br) ? raw.br : 0
     });
   }
   return index;
