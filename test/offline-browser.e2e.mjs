@@ -691,13 +691,44 @@ async function run() {
           const box = document.getElementById('unified-search-results');
           const taxaLinks = box?.querySelectorAll('a.search-result-item[href^="#/taxon/"]').length || 0;
           const dichLinks = box?.querySelectorAll('a.search-result-item[href^="#/key/"]').length || 0;
+          const dichBadge = box?.querySelector('a.search-result-item[href="#/key/4330"] .result-badge--dich')?.textContent?.trim() || '';
           const refilterBtn = box?.querySelector('[data-search-location-toggle="region"]');
-          return taxaLinks > 0 && dichLinks > 0 && refilterBtn ? { taxaLinks, dichLinks } : null;
+          return taxaLinks > 0 && dichLinks > 0 && refilterBtn ? { taxaLinks, dichLinks, dichBadge } : null;
         })()`),
       { timeoutMs: 5000, label: 'Show all Victoria toggle restores Cyathea key and taxa' }
     );
     assert.ok(unfilteredShown.taxaLinks > 0);
     assert.ok(unfilteredShown.dichLinks > 0);
+    assert.equal(unfilteredShown.dichBadge, '5 taxa');
+    await cdp.eval(`document.getElementById('unified-search-clear').click()`);
+
+    // Search "Hibbertia" in Murray Mallee -> dichotomous key pill shows regional count ("6 taxa", not "Key 2245"),
+    // and switches to statewide ("39 taxa") when "Show all Victoria" is clicked.
+    await cdp.eval(`(() => {
+      const input = document.getElementById('unified-search');
+      input.focus();
+      input.value = 'Hibbertia';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const hibbertiaDichMuM = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const badge = document.querySelector('#unified-search-results a.search-result-item[href="#/key/2245"] .result-badge--dich')?.textContent?.trim() || '';
+          return badge || null;
+        })()`),
+      { timeoutMs: 5000, label: 'Hibbertia dichotomous key regional taxon pill in search' }
+    );
+    assert.equal(hibbertiaDichMuM, '6 taxa');
+    await cdp.eval(`document.querySelector('#unified-search-results [data-search-location-toggle="all"]').click()`);
+    const hibbertiaDichAll = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const badge = document.querySelector('#unified-search-results a.search-result-item[href="#/key/2245"] .result-badge--dich')?.textContent?.trim() || '';
+          return badge === '39 taxa' ? badge : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Hibbertia dichotomous key statewide taxon pill in search' }
+    );
+    assert.equal(hibbertiaDichAll, '39 taxa');
     await cdp.eval(`document.getElementById('unified-search-clear').click()`);
 
     // 5c. Test Multi-Access key filtering in Murray Mallee (Acacia of Victoria: 146 -> 51, Bipinnate -> 0 + Clear location -> 17).

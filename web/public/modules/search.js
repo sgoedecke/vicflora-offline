@@ -157,6 +157,8 @@ export function createSearchIndex(raw = {}, taxonSource = null, glossarySource =
     id: String(entry.id),
     title: entry.title || `Key ${entry.id}`,
     scope: entry.scope || null,
+    taxa: Number.isFinite(entry.taxa) ? entry.taxa : null,
+    byRegion: Array.isArray(entry.byRegion) ? [...entry.byRegion] : null,
     aliases: Array.isArray(entry.aliases) ? entry.aliases : [],
     br: Number.isInteger(entry.br) ? entry.br : 0,
     _id: String(entry.id).toLowerCase(),

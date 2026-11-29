@@ -659,6 +659,10 @@ function renderUnifiedSearch() {
 
   const userLoc = locationTracker.getLocation();
   const activeBioregionCode = userLoc && !searchIgnoreLocationFilter ? userLoc.bioregionCode : null;
+  const activeRegionIdx =
+    activeBioregionCode && Array.isArray(taxonIndex?.bioregionCodes)
+      ? taxonIndex.bioregionCodes.indexOf(activeBioregionCode)
+      : -1;
 
   const {
     multiAccessKeys,
@@ -702,6 +706,13 @@ function renderUnifiedSearch() {
       .map(entry => {
         const showScope =
           entry.scope && entry.scope.toLowerCase() !== (entry.title || '').toLowerCase();
+        const count =
+          activeRegionIdx >= 0 && Number.isFinite(entry.byRegion?.[activeRegionIdx])
+            ? entry.byRegion[activeRegionIdx]
+            : entry.taxa;
+        const badgeHtml = Number.isFinite(count)
+          ? `<span class="result-badge result-badge--dich">${escapeHtml(formatTaxonCount(count))}</span>`
+          : '';
         return `
           <li>
             <a class="search-result-item" role="option" href="${escapeHtml(formatRoute({ view: 'key', keyId: entry.id }))}">
@@ -709,9 +720,7 @@ function renderUnifiedSearch() {
                 <span class="search-result-title">${escapeHtml(entry.title)}</span>
                 ${showScope ? `<span class="search-result-sub">${escapeHtml(entry.scope)}</span>` : ''}
               </span>
-              <span class="search-result-badges">
-                <span class="result-badge result-badge--dich">Key ${escapeHtml(entry.id)}</span>
-              </span>
+              ${badgeHtml ? `<span class="search-result-badges">${badgeHtml}</span>` : ''}
             </a>
           </li>
         `;

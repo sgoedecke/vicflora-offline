@@ -122,6 +122,24 @@ test('search-index.json byRegion counts match MultiAccessSession and Dichotomous
     return !br || (br & muMBit) !== 0;
   }, 'MuM');
   assert.equal(searchIndexRaw.rootDichTaxa.byRegion[muMIdx], nav.getKeyTaxaCount('1903'));
+
+  // Verify every dichotomous key entry carries statewide + per-region taxon counts matching DichotomousNavigator.
+  for (const meta of searchIndexRaw.dichotomousKeys) {
+    assert.ok(Number.isInteger(meta.taxa) && meta.taxa > 0, `${meta.title} (${meta.id}) should have positive taxa count`);
+    assert.equal(meta.byRegion.length, 28, `${meta.title} (${meta.id}) should have 28 byRegion counts`);
+  }
+  const sampleDichIds = ['1903', '2245', '2349', '2088', '1924'];
+  for (const keyId of sampleDichIds) {
+    const meta = searchIndex.dichKeyById.get(keyId);
+    assert.ok(meta, `Dichotomous key ${keyId} must be in search index`);
+    const keyNav = createNavigatorFromData(dichBundle.keys, keyId);
+    assert.equal(meta.taxa, keyNav.getKeyTaxaCount(keyId), `Key ${keyId} statewide taxa count`);
+    keyNav.setTaxonFilter(taxonId => {
+      const br = speciesIndexRaw.taxa[taxonId]?.br || 0;
+      return !br || (br & muMBit) !== 0;
+    }, 'MuM');
+    assert.equal(meta.byRegion[muMIdx], keyNav.getKeyTaxaCount(keyId), `Key ${keyId} MuM taxa count`);
+  }
 });
 
 test('unified search groups Multi-Access Keys, Dichotomous Keys, and Taxa together', () => {

@@ -894,7 +894,10 @@ async function main() {
         const scopeEntry = scopeTaxonId ? speciesIndex[scopeTaxonId] : null;
         const aliases = collectKeyAliases(title, scope, scopeEntry);
         const br = computeDichotomousKeyMask(id);
+        const taxaMap = collectDichotomousTerminalTaxa(id);
         const out = scope ? { id, title, scope } : { id, title };
+        out.taxa = taxaMap.size;
+        out.byRegion = countByRegionFromMasks(taxaMap.values());
         if (aliases.length) out.aliases = aliases;
         if (br) out.br = br;
         return out;
