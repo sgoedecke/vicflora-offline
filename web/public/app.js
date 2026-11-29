@@ -48,12 +48,15 @@ const searchElements = {
   shell: document.querySelector('#unified-search-shell'),
   input: document.querySelector('#unified-search'),
   clear: document.querySelector('#unified-search-clear'),
+  cancel: document.querySelector('#unified-search-cancel'),
   results: document.querySelector('#unified-search-results')
 };
 
 const homeElements = {
   content: document.querySelector('#home-content'),
   dichCount: document.querySelector('#home-dich-count'),
+  multiDropdown: document.querySelector('#home-multi-dropdown'),
+  multiCount: document.querySelector('#home-multi-count'),
   multiList: document.querySelector('#home-multi-list')
 };
 
@@ -147,7 +150,7 @@ const glossaryPopover = document.querySelector('#gloss-popover');
 let currentRoute = { view: 'home' };
 let previousRoute = null;
 let hasInAppHistory = false;
-let floatingSearchOpen = false;
+let searchTakeoverOpen = false;
 let activeSearchIndex = -1;
 let searchIgnoreLocationFilter = false;
 
@@ -462,10 +465,14 @@ function navigateTo(route, { replace = false } = {}) {
 }
 
 function setActiveView(viewName) {
+  document.body.classList.toggle('is-home', viewName === 'home');
   Object.entries(views).forEach(([name, section]) => {
     if (!section) return;
     section.classList.toggle('visible', name === viewName);
   });
+  if (viewName !== 'home' && homeElements.multiDropdown) {
+    homeElements.multiDropdown.open = false;
+  }
   if (aboutLink) {
     aboutLink.classList.toggle('active', viewName === 'about');
   }
@@ -489,9 +496,7 @@ function applyHashChange({ recordHistory = true } = {}) {
     hasInAppHistory = true;
   }
   currentRoute = nextRoute;
-  if (currentRoute.view !== 'home') {
-    floatingSearchOpen = false;
-  }
+  searchTakeoverOpen = false;
   renderUnifiedSearch();
   renderRoute(currentRoute);
 }
@@ -569,9 +574,19 @@ function renderHomeQuickStart() {
     }
   }
 
+  if (homeElements.multiCount) {
+    if (multiKeyMetaList.length) {
+      homeElements.multiCount.textContent = `${multiKeyMetaList.length} ${multiKeyMetaList.length === 1 ? 'key' : 'keys'}`;
+      homeElements.multiCount.hidden = false;
+    } else {
+      homeElements.multiCount.textContent = '';
+      homeElements.multiCount.hidden = true;
+    }
+  }
+
   if (!homeElements.multiList) return;
   if (!multiKeyMetaList.length) {
-    homeElements.multiList.innerHTML = '<p class="muted">No multi-access keys bundled.</p>';
+    homeElements.multiList.innerHTML = '<p class="muted home-dropdown-empty">No multi-access keys bundled.</p>';
     return;
   }
   homeElements.multiList.innerHTML = multiKeyMetaList
@@ -584,7 +599,7 @@ function renderHomeQuickStart() {
         ? `<span class="quick-key-count">${escapeHtml(formatTaxonCount(count))}</span>`
         : '';
       return `
-        <a class="quick-key-card" href="${escapeHtml(formatRoute({ view: 'multi', keyId: entry.id }))}">
+        <a class="quick-key-card home-dropdown-item" href="${escapeHtml(formatRoute({ view: 'multi', keyId: entry.id }))}">
           <strong>${escapeHtml(entry.title)}</strong>
           ${countHtml}
         </a>
@@ -629,24 +644,26 @@ function updateActiveSearchHighlight() {
 function renderUnifiedSearch() {
   const query = searchElements.input.value;
   const trimmed = query.trim();
-  const onHome = currentRoute.view === 'home';
 
   searchElements.clear.hidden = query.length === 0;
 
-  const shouldShow = trimmed.length >= 2 && (onHome || floatingSearchOpen);
-  if (homeElements.content) {
-    homeElements.content.hidden = onHome && trimmed.length >= 2;
+  const isSearching = trimmed.length >= 2 && searchTakeoverOpen;
+  const wasSearching = document.body.classList.contains('is-searching');
+  document.body.classList.toggle('is-searching', isSearching);
+  if (searchElements.cancel) {
+    searchElements.cancel.hidden = !isSearching;
   }
 
-  searchElements.results.classList.toggle('is-inline', onHome);
-  searchElements.results.classList.toggle('is-floating', !onHome);
-
-  if (!shouldShow) {
+  if (!isSearching) {
     searchElements.results.hidden = true;
     searchElements.results.innerHTML = '';
     searchElements.input.setAttribute('aria-expanded', 'false');
     activeSearchIndex = -1;
     return;
+  }
+
+  if (!wasSearching) {
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
   searchElements.results.hidden = false;
@@ -672,14 +689,48 @@ function renderUnifiedSearch() {
     filteredOutDichKeys,
     filteredOutTaxa
   } = searchUnified(unifiedSearchIndex, trimmed, {
-    multiLimit: 5,
-    dichLimit: 8,
-    taxonLimit: 20,
-    glossaryLimit: 8,
+    multiLimit: 8,
+    dichLimit: 12,
+    taxonLimit: 30,
+    glossaryLimit: 10,
     bioregionCode: activeBioregionCode
   });
 
   const groups = [];
+
+  if (userLoc) {
+    const pinIcon = `
+      <svg class="location-banner-icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+        <path d="M10 2a5.5 5.5 0 0 0-5.5 5.5c0 4.05 5.5 10.5 5.5 10.5s5.5-6.45 5.5-10.5A5.5 5.5 0 0 0 10 2Zm0 7.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z" fill="currentColor" />
+      </svg>
+    `;
+    if (activeBioregionCode) {
+      groups.push(`
+        <div class="location-banner search-location-banner" role="region" aria-label="Search location filter">
+          <div class="location-banner-info">
+            ${pinIcon}
+            <span>Filtering to <strong>${escapeHtml(userLoc.bioregionName)}</strong></span>
+          </div>
+          <div class="location-banner-actions">
+            <a href="#/location" class="location-banner-change">Change</a>
+            <button type="button" class="secondary location-banner-clear" data-search-location-toggle="all">Show all Victoria</button>
+          </div>
+        </div>
+      `);
+    } else if (searchIgnoreLocationFilter) {
+      groups.push(`
+        <div class="location-banner search-location-banner is-unfiltered" role="region" aria-label="Search location filter">
+          <div class="location-banner-info">
+            ${pinIcon}
+            <span>Showing all Victoria</span>
+          </div>
+          <div class="location-banner-actions">
+            <button type="button" class="secondary location-banner-clear" data-search-location-toggle="region">Filter to ${escapeHtml(userLoc.bioregionName)}</button>
+          </div>
+        </div>
+      `);
+    }
+  }
 
   if (multiAccessKeys.length) {
     const items = multiAccessKeys
@@ -726,17 +777,7 @@ function renderUnifiedSearch() {
         `;
       })
       .join('');
-    let dichTitle = `Dichotomous Keys (${dichotomousKeys.length})`;
-    let dichAction = '';
-    if (userLoc && activeBioregionCode) {
-      dichTitle = `Dichotomous Keys in ${userLoc.bioregionName} (${dichotomousKeys.length})`;
-      if (filteredOutDichKeys > 0) {
-        dichAction = `<button type="button" class="search-filter-toggle" data-search-location-toggle="all">${escapeHtml(`Show all Victoria (+${filteredOutDichKeys})`)}</button>`;
-      }
-    } else if (userLoc && searchIgnoreLocationFilter && !taxa.length) {
-      dichAction = `<button type="button" class="search-filter-toggle" data-search-location-toggle="region">Filter to ${escapeHtml(userLoc.bioregionName)}</button>`;
-    }
-    groups.push(renderSearchGroup(dichTitle, items, dichAction));
+    groups.push(renderSearchGroup(`Dichotomous Keys (${dichotomousKeys.length})`, items));
   }
 
   if (taxa.length) {
@@ -763,27 +804,18 @@ function renderUnifiedSearch() {
       })
       .join('');
 
-    let groupTitle = `Taxa & Species (${taxa.length})`;
-    let actionHtml = '';
-    if (userLoc && activeBioregionCode) {
-      groupTitle = `Taxa & Species in ${userLoc.bioregionName} (${taxa.length})`;
-      const moreLabel = filteredOutTaxa > 0 ? `Show all Victoria (+${filteredOutTaxa})` : 'Show all Victoria';
-      actionHtml = `<button type="button" class="search-filter-toggle" data-search-location-toggle="all">${escapeHtml(moreLabel)}</button>`;
-    } else if (userLoc && searchIgnoreLocationFilter) {
-      actionHtml = `<button type="button" class="search-filter-toggle" data-search-location-toggle="region">Filter to ${escapeHtml(userLoc.bioregionName)}</button>`;
-    }
-    groups.push(renderSearchGroup(groupTitle, items, actionHtml));
+    groups.push(renderSearchGroup(`Taxa & Species (${taxa.length})`, items));
   } else if (userLoc && activeBioregionCode && (filteredOutTaxa > 0 || (filteredOutDichKeys > 0 && !dichotomousKeys.length))) {
     let headerLabel;
     let emptyMessage;
     if (filteredOutTaxa > 0 && filteredOutDichKeys > 0 && !dichotomousKeys.length) {
-      headerLabel = `Keys & Taxa in ${userLoc.bioregionName} (0)`;
+      headerLabel = 'Keys & Taxa (0)';
       emptyMessage = `No keys or taxa in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutDichKeys} ${filteredOutDichKeys === 1 ? 'key' : 'keys'}, ${filteredOutTaxa} ${filteredOutTaxa === 1 ? 'taxon' : 'taxa'} in Victoria).`;
     } else if (filteredOutTaxa > 0) {
-      headerLabel = `Taxa & Species in ${userLoc.bioregionName} (0)`;
+      headerLabel = 'Taxa & Species (0)';
       emptyMessage = `No taxa in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutTaxa} in Victoria).`;
     } else {
-      headerLabel = `Dichotomous Keys in ${userLoc.bioregionName} (0)`;
+      headerLabel = 'Dichotomous Keys (0)';
       emptyMessage = `No dichotomous keys in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutDichKeys} in Victoria).`;
     }
     const emptyTaxaNote = `
@@ -821,9 +853,9 @@ function renderUnifiedSearch() {
     groups.push(renderSearchGroup(`Glossary (${glossaryTerms.length})`, items));
   }
 
-  if (!groups.length) {
-    searchElements.results.innerHTML =
-      `<p class="search-empty">No keys, taxa, or glossary terms matching “${escapeHtml(trimmed)}”.</p>`;
+  if (!groups.length || (userLoc && groups.length === 1)) {
+    const emptyHtml = `<p class="search-empty">No keys, taxa, or glossary terms matching “${escapeHtml(trimmed)}”.</p>`;
+    searchElements.results.innerHTML = groups.length ? `${groups[0]}${emptyHtml}` : emptyHtml;
     activeSearchIndex = -1;
     return;
   }
@@ -834,7 +866,7 @@ function renderUnifiedSearch() {
 
 function clearUnifiedSearch({ focus = false } = {}) {
   searchElements.input.value = '';
-  floatingSearchOpen = false;
+  searchTakeoverOpen = false;
   activeSearchIndex = -1;
   searchIgnoreLocationFilter = false;
   renderUnifiedSearch();
@@ -843,15 +875,13 @@ function clearUnifiedSearch({ focus = false } = {}) {
 
 function initUnifiedSearch() {
   searchElements.input.addEventListener('input', () => {
-    if (currentRoute.view !== 'home') {
-      floatingSearchOpen = searchElements.input.value.trim().length >= 2;
-    }
+    searchTakeoverOpen = searchElements.input.value.trim().length >= 2;
     renderUnifiedSearch();
   });
 
   searchElements.input.addEventListener('focus', () => {
-    if (currentRoute.view !== 'home' && searchElements.input.value.trim().length >= 2) {
-      floatingSearchOpen = true;
+    if (searchElements.input.value.trim().length >= 2) {
+      searchTakeoverOpen = true;
       renderUnifiedSearch();
     }
   });
@@ -874,7 +904,7 @@ function initUnifiedSearch() {
       event.preventDefault();
       const target = links[activeSearchIndex >= 0 ? activeSearchIndex : 0];
       if (target) {
-        floatingSearchOpen = false;
+        searchTakeoverOpen = false;
         searchElements.input.blur();
         const href = target.getAttribute('href');
         if (href) {
@@ -882,16 +912,21 @@ function initUnifiedSearch() {
           if (parsed.view === 'key') resetDichStackOnNextNav = true;
           navigateTo(parsed);
         }
+        renderUnifiedSearch();
       }
       return;
     }
     if (event.key === 'Escape') {
-      if (currentRoute.view !== 'home' && floatingSearchOpen) {
+      if (searchTakeoverOpen) {
         event.preventDefault();
-        floatingSearchOpen = false;
-        renderUnifiedSearch();
+        if (currentRoute.view === 'home') {
+          clearUnifiedSearch({ focus: false });
+        } else {
+          searchTakeoverOpen = false;
+          renderUnifiedSearch();
+        }
         searchElements.input.blur();
-      } else if (currentRoute.view === 'home' && searchElements.input.value) {
+      } else if (searchElements.input.value) {
         event.preventDefault();
         clearUnifiedSearch({ focus: true });
       }
@@ -900,6 +935,11 @@ function initUnifiedSearch() {
 
   searchElements.clear.addEventListener('click', () => {
     clearUnifiedSearch({ focus: true });
+  });
+
+  searchElements.cancel?.addEventListener('click', () => {
+    clearUnifiedSearch({ focus: false });
+    searchElements.input.blur();
   });
 
   searchElements.results.addEventListener('click', event => {
@@ -911,22 +951,26 @@ function initUnifiedSearch() {
       renderUnifiedSearch();
       return;
     }
+    const changeLink = event.target.closest('.location-banner-change');
+    if (changeLink) {
+      searchTakeoverOpen = false;
+      searchElements.input.blur();
+      renderUnifiedSearch();
+      return;
+    }
     const link = event.target.closest('.search-result-item');
     if (link) {
       const href = link.getAttribute('href');
       if (href && parseRoute(href).view === 'key') {
         resetDichStackOnNextNav = true;
       }
-      floatingSearchOpen = false;
+      searchTakeoverOpen = false;
       searchElements.input.blur();
+      renderUnifiedSearch();
     }
   });
 
   document.addEventListener('click', event => {
-    if (floatingSearchOpen && searchElements.shell && !searchElements.shell.contains(event.target)) {
-      floatingSearchOpen = false;
-      renderUnifiedSearch();
-    }
     const clearTrigger = event.target.closest('[data-clear-search="true"]');
     if (clearTrigger) {
       clearUnifiedSearch();

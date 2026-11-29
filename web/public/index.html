@@ -16,40 +16,53 @@
         <div class="header-top">
           <h1><a href="#/" id="brand-home-link" class="brand-link">VicFlora Offline</a></h1>
           <div class="header-meta">
-            <a id="location-link" href="#/location" class="location-trigger" aria-label="Set my location">
-              <svg class="location-trigger-icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+            <a id="location-link" href="#/location" class="header-pill location-trigger" aria-label="Set my location">
+              <svg class="header-pill-icon location-trigger-icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
                 <path d="M10 2a5.5 5.5 0 0 0-5.5 5.5c0 4.05 5.5 10.5 5.5 10.5s5.5-6.45 5.5-10.5A5.5 5.5 0 0 0 10 2Zm0 7.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z" fill="currentColor" />
               </svg>
               <span id="location-link-label" class="location-trigger-label">Set location</span>
             </a>
-            <button id="install-app-btn" type="button" class="secondary install-app-btn" hidden>Install app</button>
+            <button id="install-app-btn" type="button" class="header-pill install-app-btn" hidden>
+              <svg class="header-pill-icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+                <path d="M10 3v9.25m0 0-3.25-3.25M10 12.25l3.25-3.25M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>Install app</span>
+            </button>
           </div>
         </div>
-        <p class="header-subtitle">Offline keys &amp; profiles from <a target="_blank" rel="noopener" href="https://vicflora.rbg.vic.gov.au/">VicFlora</a>.</p>
-        <div class="search-shell" id="unified-search-shell">
-          <div class="search-input-wrap">
-            <svg class="search-icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-              <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8" />
-              <line x1="12.7" y1="12.7" x2="17" y2="17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-            <input
-              id="unified-search"
-              type="search"
-              placeholder="Search species, common names, keys, or glossary…"
-              autocomplete="off"
-              spellcheck="false"
-              aria-label="Search species, common names, keys, or glossary"
-              aria-controls="unified-search-results"
-              aria-expanded="false"
-            />
-            <button id="unified-search-clear" type="button" class="search-clear" aria-label="Clear search" hidden>×</button>
-          </div>
-          <div id="unified-search-results" class="search-results" role="region" aria-label="Search results" hidden></div>
-        </div>
+        <p class="header-subtitle">Offline keys &amp; profiles of Victorian plants from <a target="_blank" rel="noopener" href="https://vicflora.rbg.vic.gov.au/">VicFlora</a></p>
       </div>
     </header>
 
-    <main>
+    <section class="search-band" aria-label="Search">
+      <div class="search-band-inner">
+        <div class="search-shell" id="unified-search-shell">
+          <div class="search-bar-row">
+            <div class="search-input-wrap">
+              <svg class="search-icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+                <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                <line x1="12.7" y1="12.7" x2="17" y2="17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <input
+                id="unified-search"
+                type="search"
+                placeholder="Search flora"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Search species, common names, keys, or glossary"
+                aria-controls="unified-search-results"
+                aria-expanded="false"
+              />
+              <button id="unified-search-clear" type="button" class="search-clear" aria-label="Clear search" hidden>×</button>
+            </div>
+            <button id="unified-search-cancel" type="button" class="search-cancel" hidden>Cancel</button>
+          </div>
+          <p class="search-hint">Species, common names, keys, or glossary — e.g. <em>Acacia</em>, wattle, phyllode</p>
+        </div>
+      </div>
+    </section>
+
+    <div id="location-banner-slot" class="location-banner-slot">
       <div id="location-banner" class="location-banner" role="region" aria-label="Active location filter" hidden>
         <div class="location-banner-info">
           <svg class="location-banner-icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
@@ -62,23 +75,50 @@
           <button type="button" id="location-banner-clear" class="secondary location-banner-clear" data-clear-location="true">Clear</button>
         </div>
       </div>
+    </div>
+
+    <main>
+      <div id="unified-search-results" class="search-results" role="region" aria-label="Search results" hidden></div>
 
       <section id="view-home" class="view visible">
-        <div id="home-content" class="home-grid">
-          <div class="panel home-dich">
-            <h2 class="home-section-heading">Dichotomous keys</h2>
-            <div class="quick-key-grid">
-              <a href="#/key/1903" class="quick-key-card quick-key-card--dich home-dich-btn">
-                <strong>Main groups of plants in Victoria</strong>
-                <span id="home-dich-count" class="quick-key-count" hidden></span>
-              </a>
-            </div>
-          </div>
+        <div id="home-content" class="home-stack">
+          <a href="#/key/1903" class="home-action-btn home-action-btn--primary home-dich-btn">
+            <span class="home-action-main">
+              <strong>Key to the main groups of plants</strong>
+            </span>
+            <span class="home-action-meta">
+              <span id="home-dich-count" class="home-action-count" hidden></span>
+              <svg class="home-action-chevron" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+                <path d="M7.5 4.5 13 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </a>
 
-          <div class="panel home-multi">
-            <h2 class="home-section-heading">Multi-access keys</h2>
-            <div id="home-multi-list" class="quick-key-grid"></div>
-          </div>
+          <details id="home-multi-dropdown" class="home-dropdown">
+            <summary class="home-action-btn home-action-btn--dropdown">
+              <span class="home-action-main">
+                <strong>Multi-access keys</strong>
+              </span>
+              <span class="home-action-meta">
+                <span id="home-multi-count" class="home-action-count" hidden></span>
+                <svg class="home-action-chevron home-dropdown-chevron" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+                  <path d="M5 7.5 10 12.5 15 7.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </span>
+            </summary>
+            <div id="home-multi-list" class="home-dropdown-list"></div>
+          </details>
+
+          <a href="#/about" id="home-settings-link" class="home-action-btn home-action-btn--secondary">
+            <span class="home-action-main">
+              <strong>Settings and offline storage</strong>
+            </span>
+            <span class="home-action-meta">
+              <svg class="home-action-chevron" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+                <path d="M7.5 4.5 13 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </a>
         </div>
       </section>
 
@@ -206,9 +246,9 @@
         <div class="panel">
           <div class="view-nav-bar">
             <a href="#/" class="back-home" data-clear-search="true">← Home</a>
-            <span class="view-badge">About</span>
+            <span class="view-badge">Settings</span>
           </div>
-          <h2>About</h2>
+          <h2>Settings &amp; offline storage</h2>
           <p>
             This static web app bundles VicFlora dichotomous and multi-access keys for offline use.
           </p>
@@ -218,12 +258,15 @@
             <div id="offline-controls" class="photos-controls"></div>
           </div>
           <p>
-            On iOS, open this page in Safari, tap the share button, and choose “Add to Home Screen” to keep
-            it available offline.
+            On Safari, tap the share button and choose “Add to Home Screen” to keep it available offline.
           </p>
           <p>
-            On Android, open this page in Chrome, tap the ⋮ menu, and choose “Install app” (or “Add to Home
-            screen”).
+            On Chrome, tap the ⋮ menu and choose “Install app” (or “Add to Home screen”).
+          </p>
+          <p>
+            Bug reports and feedback are welcome. If you have GitHub, you can report them as
+            <a href="https://github.com/sgoedecke/vicflora-offline/issues" target="_blank" rel="noopener">issues</a>,
+            otherwise please email me at <a href="mailto:seangoedecke@gmail.com">seangoedecke@gmail.com</a>.
           </p>
           <p>
             Visit <a href="https://seangoedecke.com" target="_blank" rel="noopener">seangoedecke.com</a>
@@ -256,7 +299,7 @@
     <footer>
       <section id="status" aria-live="polite"></section>
       <div class="footer-row">
-        <a id="about-link" href="#/about">About &amp; Offline Storage</a>
+        <a id="about-link" href="#/about">Settings &amp; Offline Storage</a>
         <span id="app-version" class="app-version" aria-label="App version"></span>
       </div>
     </footer>
