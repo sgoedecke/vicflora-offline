@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { parseRoute, formatRoute, routesEqual } from '../web/public/modules/router.js';
+import {
+  createHistoryTracker,
+  parseRoute,
+  formatRoute,
+  routesEqual
+} from '../web/public/modules/router.js';
 import { createSearchIndex, searchUnified } from '../web/public/modules/search.js';
 import { createNavigatorFromData, listSearchableKeys } from '../web/public/modules/dichotomous.js';
 import { MultiAccessSession } from '../web/public/modules/multiaccess.js';
@@ -344,6 +349,126 @@ test('DichotomousNavigator.navigateToKey tracks key-stack depth across linked ke
   nav.navigateToKey(unrelatedKeyId);
   assert.equal(nav.currentKeyId, unrelatedKeyId);
   assert.equal(nav.getHeader().depth, 1);
+});
+
+test('createHistoryTracker tracks browser back/forward stack, replaceUrl, branching, and reload persistence', () => {
+  function createFakeHistory(initialHref = 'https://example.test/#/') {
+    const entries = [{ url: initialHref, state: null }];
+    let pos = 0;
+    const locationObj = {
+      get href() {
+        return entries[pos].url;
+      }
+    };
+    const historyObj = {
+      get state() {
+        return entries[pos].state;
+      },
+      replaceState(state, _title, url) {
+        entries[pos].state = state;
+        if (url !== undefined) entries[pos].url = url;
+      },
+      push(url) {
+        entries.splice(pos + 1);
+        entries.push({ url, state: null });
+        pos += 1;
+      },
+      back() {
+        if (pos > 0) pos -= 1;
+      },
+      forward() {
+        if (pos < entries.length - 1) pos += 1;
+      }
+    };
+    return { historyObj, locationObj, entries, getPos: () => pos };
+  }
+
+  function createMemoryStorage() {
+    const map = new Map();
+    return {
+      getItem: k => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v))
+    };
+  }
+
+  const storage = createMemoryStorage();
+  const fake = createFakeHistory('https://example.test/#/');
+  const tracker = createHistoryTracker({
+    historyObj: fake.historyObj,
+    locationObj: fake.locationObj,
+    storage
+  });
+
+  assert.deepEqual(tracker.getState(), {
+    canGoBack: false,
+    canGoForward: false,
+    currentIndex: 0,
+    minIndex: 0,
+    maxIndex: 0
+  });
+  assert.equal(tracker.back(), false);
+  assert.equal(tracker.forward(), false);
+
+  // Navigate forward twice.
+  fake.historyObj.push('https://example.test/#/key/1903');
+  assert.deepEqual(tracker.onNavigate(), {
+    canGoBack: true,
+    canGoForward: false,
+    currentIndex: 1,
+    minIndex: 0,
+    maxIndex: 1
+  });
+  // Idempotent when both popstate and hashchange fire for the same entry.
+  assert.equal(tracker.onNavigate().currentIndex, 1);
+
+  // replaceUrl keeps currentIndex and stack bounds intact.
+  tracker.replaceUrl('#/key/1903/bracketed');
+  assert.equal(fake.locationObj.href, '#/key/1903/bracketed');
+  assert.equal(tracker.getState().currentIndex, 1);
+
+  fake.historyObj.push('https://example.test/#/taxon/abc');
+  tracker.onNavigate();
+  assert.equal(tracker.canGoBack(), true);
+  assert.equal(tracker.canGoForward(), false);
+
+  // Go back once -> both Back and Forward are enabled.
+  assert.equal(tracker.back(), true);
+  assert.deepEqual(tracker.onNavigate(), {
+    canGoBack: true,
+    canGoForward: true,
+    currentIndex: 1,
+    minIndex: 0,
+    maxIndex: 2
+  });
+
+  // Reloading mid-stack restores session bounds from sessionStorage + history.state.
+  const reloaded = createHistoryTracker({
+    historyObj: fake.historyObj,
+    locationObj: fake.locationObj,
+    storage
+  });
+  assert.deepEqual(reloaded.getState(), {
+    canGoBack: true,
+    canGoForward: true,
+    currentIndex: 1,
+    minIndex: 0,
+    maxIndex: 2
+  });
+
+  // Forward returns to index 2, then back to 1, then pushing a new route truncates forward history.
+  assert.equal(reloaded.forward(), true);
+  assert.equal(reloaded.onNavigate().canGoForward, false);
+  assert.equal(reloaded.back(), true);
+  assert.equal(reloaded.onNavigate().canGoForward, true);
+
+  fake.historyObj.push('https://example.test/#/location');
+  assert.deepEqual(reloaded.onNavigate(), {
+    canGoBack: true,
+    canGoForward: false,
+    currentIndex: 2,
+    minIndex: 0,
+    maxIndex: 2
+  });
 });
 
 test('manifest precaches search-index.json and router/search modules', async () => {

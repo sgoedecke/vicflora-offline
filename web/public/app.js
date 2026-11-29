@@ -16,11 +16,16 @@ import {
   ensureBioregionsLoaded,
   locationTracker
 } from './modules/bioregions.js';
-import { parseRoute, formatRoute } from './modules/router.js';
+import { createHistoryTracker, parseRoute, formatRoute } from './modules/router.js';
 import { createSearchIndex, searchUnified } from './modules/search.js';
 
 const statusEl = document.querySelector('#status');
 const aboutLink = document.querySelector('#about-link');
+const historyNavElements = {
+  backBtn: document.querySelector('#history-back-btn'),
+  forwardBtn: document.querySelector('#history-forward-btn')
+};
+const historyTracker = createHistoryTracker();
 const views = {
   home: document.querySelector('#view-home'),
   key: document.querySelector('#view-dichotomous'),
@@ -449,11 +454,42 @@ function ensureDescriptionsLoaded({ retryIfInFlight = false } = {}) {
 // Hash router
 // ---------------------------------------------------------------------------
 
+function updateHistoryNavButtons() {
+  const { canGoBack, canGoForward } = historyTracker.getState();
+  if (historyNavElements.backBtn) {
+    historyNavElements.backBtn.disabled = !canGoBack;
+  }
+  if (historyNavElements.forwardBtn) {
+    historyNavElements.forwardBtn.disabled = !canGoForward;
+  }
+}
+
+function initHistoryNav() {
+  historyNavElements.backBtn?.addEventListener('click', () => {
+    historyTracker.back();
+  });
+  historyNavElements.forwardBtn?.addEventListener('click', () => {
+    historyTracker.forward();
+  });
+  window.addEventListener('popstate', () => {
+    historyTracker.onNavigate();
+    updateHistoryNavButtons();
+  });
+  window.addEventListener('pageshow', () => {
+    if (searchTakeoverOpen || searchElements.input?.value) {
+      clearUnifiedSearch({ focus: false });
+      searchElements.input?.blur();
+    }
+    updateHistoryNavButtons();
+  });
+  updateHistoryNavButtons();
+}
+
 function navigateTo(route, { replace = false } = {}) {
   const nextHash = formatRoute(route);
   const currentHash = window.location.hash || '#/';
   if (replace) {
-    window.history.replaceState(null, '', nextHash);
+    historyTracker.replaceUrl(nextHash);
     applyHashChange({ recordHistory: false });
     return;
   }
@@ -489,6 +525,10 @@ function setActiveView(viewName) {
 }
 
 function applyHashChange({ recordHistory = true } = {}) {
+  if (recordHistory) {
+    historyTracker.onNavigate();
+    updateHistoryNavButtons();
+  }
   hideGlossaryTerm();
   const nextRoute = parseRoute(window.location.hash);
   if (recordHistory && !routesEqual(currentRoute, nextRoute)) {
@@ -496,8 +536,11 @@ function applyHashChange({ recordHistory = true } = {}) {
     hasInAppHistory = true;
   }
   currentRoute = nextRoute;
-  searchTakeoverOpen = false;
-  renderUnifiedSearch();
+  // Clear and dismiss search on route transitions so Back/Forward and PWA swipe gestures skip search cleanly.
+  clearUnifiedSearch({ focus: false });
+  if (document.activeElement === searchElements.input) {
+    searchElements.input.blur();
+  }
   renderRoute(currentRoute);
 }
 
@@ -904,15 +947,14 @@ function initUnifiedSearch() {
       event.preventDefault();
       const target = links[activeSearchIndex >= 0 ? activeSearchIndex : 0];
       if (target) {
-        searchTakeoverOpen = false;
-        searchElements.input.blur();
         const href = target.getAttribute('href');
+        clearUnifiedSearch({ focus: false });
+        searchElements.input.blur();
         if (href) {
           const parsed = parseRoute(href);
           if (parsed.view === 'key') resetDichStackOnNextNav = true;
           navigateTo(parsed);
         }
-        renderUnifiedSearch();
       }
       return;
     }
@@ -953,20 +995,30 @@ function initUnifiedSearch() {
     }
     const changeLink = event.target.closest('.location-banner-change');
     if (changeLink) {
-      searchTakeoverOpen = false;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      clearUnifiedSearch({ focus: false });
       searchElements.input.blur();
-      renderUnifiedSearch();
+      navigateTo({ view: 'location' });
       return;
     }
     const link = event.target.closest('.search-result-item');
     if (link) {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
       const href = link.getAttribute('href');
       if (href && parseRoute(href).view === 'key') {
         resetDichStackOnNextNav = true;
       }
-      searchTakeoverOpen = false;
+      clearUnifiedSearch({ focus: false });
       searchElements.input.blur();
-      renderUnifiedSearch();
+      if (href) {
+        navigateTo(parseRoute(href));
+      }
     }
   });
 
@@ -3064,7 +3116,7 @@ function renderLocationStatus(loc) {
   if (locationElements.summary) {
     if (loc) {
       locationElements.summary.innerHTML =
-        `<strong>${escapeHtml(loc.bioregionName)}</strong> <span class="location-code">(${escapeHtml(loc.bioregionCode)})</span>`;
+        `Location set to <strong>${escapeHtml(loc.bioregionName)}</strong> <span class="location-code">(${escapeHtml(loc.bioregionCode)})</span>`;
     } else {
       locationElements.summary.textContent = 'No location set.';
     }
@@ -3312,6 +3364,7 @@ function retryMissingViewData({ retryIfInFlight = false } = {}) {
 }
 
 function init() {
+  initHistoryNav();
   initUnifiedSearch();
   initInstallPrompt();
   initLocation();

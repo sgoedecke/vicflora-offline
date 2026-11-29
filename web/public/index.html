@@ -14,7 +14,21 @@
     <header>
       <div class="header-inner">
         <div class="header-top">
-          <h1><a href="#/" id="brand-home-link" class="brand-link">VicFlora Offline</a></h1>
+          <div class="header-brand">
+            <div class="history-nav" role="group" aria-label="History navigation">
+              <button id="history-back-btn" type="button" class="history-nav-btn" aria-label="Back" title="Back" disabled>
+                <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+                  <path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+              <button id="history-forward-btn" type="button" class="history-nav-btn" aria-label="Forward" title="Forward" disabled>
+                <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+                  <path d="M7.5 4.5 13 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+            <h1><a href="#/" id="brand-home-link" class="brand-link">VicFlora Offline</a></h1>
+          </div>
           <div class="header-meta">
             <a id="location-link" href="#/location" class="header-pill location-trigger" aria-label="Set my location">
               <svg class="header-pill-icon location-trigger-icon" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
@@ -258,10 +272,10 @@
             <div id="offline-controls" class="photos-controls"></div>
           </div>
           <p>
-            On Safari, tap the share button and choose “Add to Home Screen” to keep it available offline.
+            On iOS, tap the share button and choose “Add to Home Screen” to keep it available offline.
           </p>
           <p>
-            On Chrome, tap the ⋮ menu and choose “Install app” (or “Add to Home screen”).
+            On Android, tap the ⋮ menu and choose “Install app” (or “Add to Home screen”).
           </p>
           <p>
             Bug reports and feedback are welcome. If you have GitHub, you can report them as

@@ -117,6 +117,53 @@ header h1 {
   gap: 0.45rem 0.75rem;
 }
 
+.header-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.history-nav {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+button.history-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.75rem;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+button.history-nav-btn + button.history-nav-btn {
+  border-left: 1px solid var(--border);
+}
+
+button.history-nav-btn:hover:not(:disabled),
+button.history-nav-btn:focus-visible:not(:disabled) {
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--accent);
+  outline: none;
+}
+
+button.history-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .header-meta {
   display: flex;
   align-items: center;
@@ -189,6 +236,15 @@ button.install-app-btn:focus-visible {
 @media (max-width: 480px) {
   header h1 {
     font-size: 1.32rem;
+  }
+
+  .header-brand {
+    gap: 0.42rem;
+  }
+
+  button.history-nav-btn {
+    width: 1.75rem;
+    height: 1.65rem;
   }
 
   .header-pill,
@@ -1891,6 +1947,8 @@ body.lightbox-open {
 .location-picker-card {
   --map-silhouette: #dfe7f1;
   --map-silhouette-outline: rgba(100, 116, 139, 0.55);
+  --map-selected-fill: #93c5fd;
+  --map-selected-stroke: var(--map-user);
   margin: 0;
   padding: 0.45rem 0.35rem;
 }
@@ -1908,6 +1966,12 @@ body.lightbox-open {
   fill: var(--map-silhouette);
   stroke: var(--map-silhouette);
   stroke-width: 1;
+}
+
+.location-picker-region.is-selected {
+  fill: var(--map-selected-fill);
+  stroke: var(--map-selected-stroke);
+  stroke-width: 2;
 }
 
 .location-region-field {
@@ -2192,6 +2256,11 @@ code {
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
   }
 
+  button.history-nav-btn:hover:not(:disabled),
+  button.history-nav-btn:focus-visible:not(:disabled) {
+    background: rgba(56, 189, 248, 0.14);
+  }
+
   .couplet.current {
     background: rgba(56, 189, 248, 0.16);
     box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
@@ -2256,6 +2325,7 @@ code {
   .location-picker-card {
     --map-silhouette: #243247;
     --map-silhouette-outline: rgba(148, 163, 184, 0.45);
+    --map-selected-fill: #1d4ed8;
   }
 
   .view-badge--location {

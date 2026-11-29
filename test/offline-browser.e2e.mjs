@@ -575,7 +575,13 @@ async function run() {
       { timeoutMs: 10000, label: 'offline #/location map and region selector' }
     );
 
-    // Click directly on the offline SVG map (inside Wimmera) to verify map-tap coordinate picking.
+    // Initially no bioregion is highlighted on the picker map.
+    const initialHighlighted = await cdp.eval(
+      `document.querySelectorAll('#location-map-host path.location-picker-region.is-selected').length`
+    );
+    assert.equal(initialHighlighted, 0, 'Expected no bioregion highlighted before selection');
+
+    // Click directly on the offline SVG map (inside Wimmera) to verify map-tap coordinate picking & bioregion highlight.
     await cdp.eval(`(() => {
       const svg = document.querySelector('#location-map-host svg.location-picker-svg');
       const path = svg.querySelector('path[data-code="Wim"]');
@@ -591,14 +597,30 @@ async function run() {
           const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
           const dotHidden = document.querySelector('#location-map-host .bioregion-user-layer')?.hasAttribute('hidden');
           const stored = localStorage.getItem('vicflora-user-location');
-          return label === 'Wimmera' && !dotHidden && stored ? { label, stored: JSON.parse(stored) } : null;
+          const selected = Array.from(document.querySelectorAll('#location-map-host path.location-picker-region.is-selected'));
+          const layer = document.querySelector('#location-map-host .location-picker-layer');
+          const unselected = document.querySelector('#location-map-host path.location-picker-region:not(.is-selected)');
+          if (label !== 'Wimmera' || dotHidden || !stored || selected.length !== 1) return null;
+          return {
+            label,
+            stored: JSON.parse(stored),
+            selectedCodes: selected.map(el => el.dataset.code),
+            selectedAttr: selected[0].getAttribute('data-selected'),
+            isTopInLayer: layer?.lastElementChild === selected[0],
+            selectedFill: getComputedStyle(selected[0]).fill,
+            unselectedFill: unselected ? getComputedStyle(unselected).fill : null
+          };
         })()`),
-      { timeoutMs: 5000, label: 'manual map click saved Wimmera' }
+      { timeoutMs: 5000, label: 'manual map click saved and highlighted Wimmera' }
     );
     assert.equal(locAfterMapTap.stored.source, 'manual');
     assert.equal(locAfterMapTap.stored.bioregionCode, 'Wim');
+    assert.deepEqual(locAfterMapTap.selectedCodes, ['Wim']);
+    assert.equal(locAfterMapTap.selectedAttr, 'true');
+    assert.equal(locAfterMapTap.isTopInLayer, true);
+    assert.notEqual(locAfterMapTap.selectedFill, locAfterMapTap.unselectedFill);
 
-    // Select a different bioregion via the dropdown (also validates interior-point dot plotting).
+    // Select a different bioregion via the dropdown (also validates interior-point dot plotting & highlight update).
     await cdp.eval(`(() => {
       const sel = document.getElementById('location-region-select');
       sel.value = 'GipP';
@@ -612,12 +634,24 @@ async function run() {
           const summary = document.getElementById('location-current-summary')?.textContent?.trim() || '';
           const dotHidden = document.querySelector('#location-map-host .bioregion-user-layer')?.hasAttribute('hidden');
           const stored = localStorage.getItem('vicflora-user-location');
-          return label === 'Gippsland Plain' && !dotHidden && stored ? { label, summary, stored: JSON.parse(stored) } : null;
+          const selected = Array.from(document.querySelectorAll('#location-map-host path.location-picker-region.is-selected'));
+          const wimSelected = document.querySelector('#location-map-host path[data-code="Wim"]')?.classList.contains('is-selected');
+          if (label !== 'Gippsland Plain' || dotHidden || !stored || selected.length !== 1) return null;
+          return {
+            label,
+            summary,
+            stored: JSON.parse(stored),
+            selectedCodes: selected.map(el => el.dataset.code),
+            wimSelected
+          };
         })()`),
-      { timeoutMs: 5000, label: 'manual location applied and stored' }
+      { timeoutMs: 5000, label: 'manual location applied, stored, and highlighted GipP' }
     );
     assert.equal(locAfterSelect.stored.source, 'manual');
     assert.equal(locAfterSelect.stored.bioregionCode, 'GipP');
+    assert.match(locAfterSelect.summary, /^Location set to Gippsland Plain/);
+    assert.deepEqual(locAfterSelect.selectedCodes, ['GipP']);
+    assert.equal(locAfterSelect.wimSelected, false);
 
     // Navigate back to the species profile and verify the blue user dot is shown.
     await cdp.eval(`window.location.hash = ${JSON.stringify(`#/taxon/${richSpecies.taxonId}`)}`);
@@ -647,8 +681,13 @@ async function run() {
     // Verify unified search filters taxa by the saved bioregion and provides a one-tap "Show all Victoria" toggle.
     await cdp.eval(`document.getElementById('location-link').click()`);
     await waitFor(
-      () => cdp.eval(`(() => { const s = document.getElementById('location-region-select'); return s && !s.disabled; })()`),
-      { timeoutMs: 5000, label: 'location select ready for MuM search filter check' }
+      () =>
+        cdp.eval(`(() => {
+          const s = document.getElementById('location-region-select');
+          const selected = document.querySelectorAll('#location-map-host path.location-picker-region.is-selected');
+          return s && !s.disabled && selected.length === 1 && selected[0].dataset.code === 'GipP' ? true : null;
+        })()`),
+      { timeoutMs: 5000, label: 'location select ready and persisted GipP highlighted after reload' }
     );
     await cdp.eval(`(() => {
       const sel = document.getElementById('location-region-select');
@@ -656,8 +695,13 @@ async function run() {
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await waitFor(
-      () => cdp.eval(`document.getElementById('location-link-label')?.textContent?.trim() === 'Murray Mallee'`),
-      { timeoutMs: 5000, label: 'location changed to Murray Mallee' }
+      () =>
+        cdp.eval(`(() => {
+          const label = document.getElementById('location-link-label')?.textContent?.trim();
+          const selected = document.querySelectorAll('#location-map-host path.location-picker-region.is-selected');
+          return label === 'Murray Mallee' && selected.length === 1 && selected[0].dataset.code === 'MuM' ? true : null;
+        })()`),
+      { timeoutMs: 5000, label: 'location changed to Murray Mallee and MuM highlighted' }
     );
 
     // Search "Cyathea" (tree ferns absent from Murray Mallee) -> 0 keys & 0 taxa in Murray Mallee, with Show all Victoria button.
@@ -869,8 +913,9 @@ async function run() {
           const count = document.querySelectorAll('#species-detail .genus-species-list a[href^="#/taxon/"]').length;
           const stored = localStorage.getItem('vicflora-user-location');
           const geoCalls = window.__geoCallCount || 0;
-          return label === 'Set location' && banner?.hidden && stored === null && heading === 'Species (37)' && count === 37
-            ? { heading, count, geoCalls }
+          const highlighted = document.querySelectorAll('#location-map-host path.location-picker-region.is-selected').length;
+          return label === 'Set location' && banner?.hidden && stored === null && heading === 'Species (37)' && count === 37 && highlighted === 0
+            ? { heading, count, geoCalls, highlighted }
             : null;
         })()`),
       { timeoutMs: 5000, label: 'Banner Clear resets location and expands Hibbertia to 37 species' }
@@ -889,6 +934,71 @@ async function run() {
       { timeoutMs: 5000, label: 'navigate from genus species list to species profile' }
     );
     assert.match(speciesFromGenus, /^Hibbertia\s/);
+
+    // 5f. Test in-app Back/Forward buttons and verify Back/Forward skips search cleanly.
+    console.log('5f. Testing in-app Back/Forward history buttons and search-skipping behavior...');
+    const taxonHashBeforeSearch = await cdp.eval(`window.location.hash`);
+    await cdp.eval(`(() => {
+      const input = document.getElementById('unified-search');
+      input.focus();
+      input.value = 'Acacia';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(
+      () =>
+        cdp.eval(`document.body.classList.contains('is-searching') && document.querySelectorAll('#unified-search-results a.search-result-item[href^="#/taxon/"]').length > 0`),
+      { timeoutMs: 5000, label: 'Acacia search takeover opened' }
+    );
+    await cdp.eval(`document.querySelector('#unified-search-results a.search-result-item[href^="#/taxon/"]').click()`);
+    const acaciaFromSearch = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const hash = window.location.hash;
+          const searching = document.body.classList.contains('is-searching');
+          const inputVal = document.getElementById('unified-search')?.value || '';
+          const backDisabled = document.getElementById('history-back-btn')?.disabled;
+          const fwdDisabled = document.getElementById('history-forward-btn')?.disabled;
+          return hash !== ${JSON.stringify(taxonHashBeforeSearch)} && !searching && inputVal === '' && backDisabled === false && fwdDisabled === true
+            ? { hash, searching, inputVal, backDisabled, fwdDisabled }
+            : null;
+        })()`),
+      { timeoutMs: 5000, label: 'navigated from search to Acacia taxon with cleared search and Back enabled' }
+    );
+
+    // Click in-app Back -> skips search and returns straight to the Hibbertia species page, enabling Forward.
+    await cdp.eval(`document.getElementById('history-back-btn').click()`);
+    const afterInAppBack = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const hash = window.location.hash;
+          const searching = document.body.classList.contains('is-searching');
+          const inputVal = document.getElementById('unified-search')?.value || '';
+          const fwdDisabled = document.getElementById('history-forward-btn')?.disabled;
+          return hash === ${JSON.stringify(taxonHashBeforeSearch)} && !searching && inputVal === '' && fwdDisabled === false
+            ? { hash, searching, inputVal, fwdDisabled }
+            : null;
+        })()`),
+      { timeoutMs: 5000, label: 'in-app Back skipped search and returned to Hibbertia species' }
+    );
+    assert.equal(afterInAppBack.searching, false);
+    assert.equal(afterInAppBack.inputVal, '');
+
+    // Click in-app Forward -> skips search and returns to the Acacia taxon, disabling Forward again.
+    await cdp.eval(`document.getElementById('history-forward-btn').click()`);
+    const afterInAppForward = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const hash = window.location.hash;
+          const searching = document.body.classList.contains('is-searching');
+          const fwdDisabled = document.getElementById('history-forward-btn')?.disabled;
+          const backDisabled = document.getElementById('history-back-btn')?.disabled;
+          return hash === ${JSON.stringify(acaciaFromSearch.hash)} && !searching && fwdDisabled === true && backDisabled === false
+            ? { hash, searching, fwdDisabled, backDisabled }
+            : null;
+        })()`),
+      { timeoutMs: 5000, label: 'in-app Forward returned to Acacia taxon' }
+    );
+    assert.equal(afterInAppForward.searching, false);
 
     // Confirm ZERO HTTP requests hit our server during the entire offline phase!
     const offlineServerHits = server.requests.slice(requestsBeforeOffline);

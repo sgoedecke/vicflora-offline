@@ -714,6 +714,7 @@ export function createLocationPickerMap(
   const userDot = createSvgElement('circle', { class: 'bioregion-user-dot', r: '9' });
   userLayer.append(userHalo, userDot);
 
+  const regionPaths = new Map();
   for (const region of regions) {
     const path = createSvgElement('path', {
       d: polygonsToPath(region.polygons),
@@ -721,6 +722,7 @@ export function createLocationPickerMap(
       class: 'bioregion-shape location-picker-region',
       'data-code': region.code
     });
+    regionPaths.set(region.code, path);
     regionsLayer.append(path);
   }
 
@@ -728,6 +730,7 @@ export function createLocationPickerMap(
   stage.append(svg);
 
   let unsubscribe = null;
+  let selectedPath = null;
 
   function renderLocation(loc) {
     if (!card.isConnected) {
@@ -739,7 +742,25 @@ export function createLocationPickerMap(
     }
 
     const pt = loc ? projectCoords(loc.lat, loc.lon, projection) : null;
-    const region = pt ? findRegionAtPoint(pt.x, pt.y, regions) : null;
+    const region = pt
+      ? (loc?.bioregionCode && regions.find(r => r.code === loc.bioregionCode)) ||
+        findRegionAtPoint(pt.x, pt.y, regions)
+      : null;
+
+    const nextSelectedPath = pt && region ? regionPaths.get(region.code) || null : null;
+    if (selectedPath && selectedPath !== nextSelectedPath) {
+      selectedPath.classList.remove('is-selected');
+      selectedPath.removeAttribute('data-selected');
+    }
+    if (nextSelectedPath) {
+      nextSelectedPath.classList.add('is-selected');
+      nextSelectedPath.setAttribute('data-selected', 'true');
+      // Raise the selected region to the top of the layer so its highlight stroke isn't clipped by neighbors.
+      if (regionsLayer.lastChild !== nextSelectedPath) {
+        regionsLayer.append(nextSelectedPath);
+      }
+    }
+    selectedPath = nextSelectedPath;
 
     if (pt && region) {
       userHalo.setAttribute('cx', pt.x.toFixed(1));
