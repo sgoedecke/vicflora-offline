@@ -799,27 +799,65 @@ async function run() {
         cdp.eval(`(() => {
           const opts = document.getElementById('dichotomous-options');
           const clearBtn = opts?.querySelector('[data-clear-location]');
+          const banner = document.getElementById('location-banner');
+          const bannerName = document.getElementById('location-banner-name')?.textContent?.trim() || '';
           const text = opts?.textContent || '';
-          return clearBtn && /0 taxa remaining in Murray Mallee/i.test(text) ? text : null;
+          return clearBtn && banner && !banner.hidden && bannerName === 'Murray Mallee' && /0 taxa remaining in Murray Mallee/i.test(text)
+            ? { text, bannerName }
+            : null;
         })()`),
-      { timeoutMs: 5000, label: 'Key 1924 Adiantum 0 taxa in Murray Mallee + Clear location' }
+      { timeoutMs: 5000, label: 'Key 1924 Adiantum 0 taxa in Murray Mallee + active location banner' }
     );
-    assert.match(adiantumEmpty, /0 taxa remaining in Murray Mallee/i);
+    assert.match(adiantumEmpty.text, /0 taxa remaining in Murray Mallee/i);
 
-    await cdp.eval(`document.querySelector('#dichotomous-options [data-clear-location]').click()`);
-    const clearedState = await waitFor(
+    // 5e. Test genus page species list (Hibbertia) filtered to Murray Mallee + Clear button on active-location banner.
+    console.log('5e. Testing genus species list (Hibbertia) & active-location banner Clear button...');
+    await cdp.eval(`window.location.hash = '#/taxon/73ff9ddb-8eea-4734-86a6-b32984e34356'`);
+    const hibbertiaFiltered = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const heading = document.querySelector('#species-detail .genus-species-section h4')?.textContent?.trim() || '';
+          const links = Array.from(document.querySelectorAll('#species-detail .genus-species-list a[href^="#/taxon/"]'));
+          const banner = document.getElementById('location-banner');
+          return heading === 'Species in Murray Mallee (6)' && links.length === 6 && banner && !banner.hidden
+            ? { heading, count: links.length, firstHref: links[0].getAttribute('href'), firstName: links[0].textContent.trim() }
+            : null;
+        })()`),
+      { timeoutMs: 5000, label: 'Hibbertia genus page filtered to 6 species in Murray Mallee' }
+    );
+    assert.equal(hibbertiaFiltered.count, 6);
+
+    // Click Clear on the active-location banner -> banner hides and Hibbertia expands to all 37 Victorian species.
+    await cdp.eval(`document.getElementById('location-banner-clear').click()`);
+    const hibbertiaCleared = await waitFor(
       () =>
         cdp.eval(`(() => {
           const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
+          const banner = document.getElementById('location-banner');
+          const heading = document.querySelector('#species-detail .genus-species-section h4')?.textContent?.trim() || '';
+          const count = document.querySelectorAll('#species-detail .genus-species-list a[href^="#/taxon/"]').length;
           const stored = localStorage.getItem('vicflora-user-location');
           const geoCalls = window.__geoCallCount || 0;
-          const btnCount = document.querySelectorAll('#dichotomous-options > button[data-index]').length;
-          return label === 'Set location' && stored === null && btnCount >= 2 ? { label, stored, geoCalls, btnCount } : null;
+          return label === 'Set location' && banner?.hidden && stored === null && heading === 'Species (37)' && count === 37
+            ? { heading, count, geoCalls }
+            : null;
         })()`),
-      { timeoutMs: 5000, label: 'Clear location on Key 1924 restores Adiantum leads' }
+      { timeoutMs: 5000, label: 'Banner Clear resets location and expands Hibbertia to 37 species' }
     );
-    assert.equal(clearedState.geoCalls, 0, 'Manual location flow must never call geolocation');
-    assert.ok(clearedState.btnCount >= 2);
+    assert.equal(hibbertiaCleared.geoCalls, 0, 'Manual location flow must never call geolocation');
+
+    // Clicking a species link on the genus page navigates to that species profile.
+    await cdp.eval(`document.querySelector('#species-detail .genus-species-list a[href^="#/taxon/"]').click()`);
+    const speciesFromGenus = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const badge = document.getElementById('species-rank-badge')?.textContent?.trim() || '';
+          const title = document.querySelector('#species-detail h3')?.textContent?.trim() || '';
+          return badge === 'Species' && /^Hibbertia\\s/.test(title) ? title : null;
+        })()`),
+      { timeoutMs: 5000, label: 'navigate from genus species list to species profile' }
+    );
+    assert.match(speciesFromGenus, /^Hibbertia\s/);
 
     // Confirm ZERO HTTP requests hit our server during the entire offline phase!
     const offlineServerHits = server.requests.slice(requestsBeforeOffline);

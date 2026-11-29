@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { Glossary } from '../web/public/modules/glossary.js';
 import {
   VICFLORA_TAXON_URL,
+  findGenusSpecies,
   findInfraspecificTaxa,
   findSoleInfraspecificProfile,
   hasOwnDescription,
@@ -194,6 +195,38 @@ test('bundled species-index resolves Hypericum perforatum and Hibbertia fascicul
   const hibbertia = findSoleInfraspecificProfile(index, '68cbbf3e-7606-4126-9176-030173b88c18', descriptions);
   assert.equal(hibbertia?.entry.name, 'Hibbertia fasciculata var. prostrata');
   assert.equal(hasOwnDescription(hibbertia?.taxon), true);
+});
+
+test('findGenusSpecies returns sorted species for a genus statewide and filtered by bioregion', () => {
+  const speciesIndexData = JSON.parse(fs.readFileSync(new URL('../web/public/data/species-index.json', import.meta.url), 'utf8'));
+  const index = loadSpeciesIndex(speciesIndexData);
+
+  const hibbertiaGenus = index.get('73ff9ddb-8eea-4734-86a6-b32984e34356');
+  assert.equal(hibbertiaGenus?.rank, 'GENUS');
+  const allHibbertia = findGenusSpecies(index, hibbertiaGenus);
+  const mumHibbertia = findGenusSpecies(index, hibbertiaGenus, { bioregionCode: 'MuM' });
+
+  assert.equal(allHibbertia.length, 37);
+  assert.equal(mumHibbertia.length, 6);
+  assert.ok(allHibbertia.every(sp => sp.rank === 'SPECIES' && /^Hibbertia\s/.test(sp.name)));
+  assert.ok(
+    allHibbertia.every((sp, i) => i === 0 || allHibbertia[i - 1].name.localeCompare(sp.name) <= 0),
+    'species should be sorted alphabetically'
+  );
+
+  const acaciaGenus = [...index.values()].find(e => e.rank === 'GENUS' && e.name === 'Acacia');
+  const allAcacia = findGenusSpecies(index, acaciaGenus);
+  const mumAcacia = findGenusSpecies(index, acaciaGenus, { bioregionCode: 'MuM' });
+  assert.ok(allAcacia.length > 100);
+  assert.ok(mumAcacia.length > 0 && mumAcacia.length < allAcacia.length);
+
+  // Cyathea has 4 species statewide and 0 in Murray Mallee.
+  const cyatheaGenus = [...index.values()].find(e => e.rank === 'GENUS' && e.name === 'Cyathea');
+  assert.equal(findGenusSpecies(index, cyatheaGenus).length, 4);
+  assert.equal(findGenusSpecies(index, cyatheaGenus, { bioregionCode: 'MuM' }).length, 0);
+
+  // Non-genus entries return an empty list.
+  assert.deepEqual(findGenusSpecies(index, allHibbertia[0]), []);
 });
 
 test('compiled JSON bundles are minified and strip duplicated metadata', () => {

@@ -50,6 +50,19 @@
     </header>
 
     <main>
+      <div id="location-banner" class="location-banner" role="region" aria-label="Active location filter" hidden>
+        <div class="location-banner-info">
+          <svg class="location-banner-icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+            <path d="M10 2a5.5 5.5 0 0 0-5.5 5.5c0 4.05 5.5 10.5 5.5 10.5s5.5-6.45 5.5-10.5A5.5 5.5 0 0 0 10 2Zm0 7.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z" fill="currentColor" />
+          </svg>
+          <span>Filtering to <strong id="location-banner-name"></strong></span>
+        </div>
+        <div class="location-banner-actions">
+          <a href="#/location" class="location-banner-change">Change</a>
+          <button type="button" id="location-banner-clear" class="secondary location-banner-clear" data-clear-location="true">Clear</button>
+        </div>
+      </div>
+
       <section id="view-home" class="view visible">
         <div id="home-content" class="home-grid">
           <div class="panel home-dich">

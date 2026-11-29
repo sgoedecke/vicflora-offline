@@ -1,6 +1,7 @@
 import { createNavigatorFromData } from './modules/dichotomous.js';
 import { MultiAccessSession, listMultiKeys } from './modules/multiaccess.js';
 import {
+  findGenusSpecies,
   findInfraspecificTaxa,
   findSoleInfraspecificProfile,
   loadSpeciesIndex,
@@ -33,6 +34,8 @@ const views = {
 const locationElements = {
   headerLink: document.querySelector('#location-link'),
   headerLabel: document.querySelector('#location-link-label'),
+  banner: document.querySelector('#location-banner'),
+  bannerName: document.querySelector('#location-banner-name'),
   summary: document.querySelector('#location-current-summary'),
   gpsBtn: document.querySelector('#location-gps-btn'),
   clearBtn: document.querySelector('#location-clear-btn'),
@@ -475,6 +478,7 @@ function setActiveView(viewName) {
       locationElements.headerLink.removeAttribute('aria-current');
     }
   }
+  updateLocationBanner(locationTracker.getLocation(), viewName);
 }
 
 function applyHashChange({ recordHistory = true } = {}) {
@@ -2174,6 +2178,67 @@ function formatAppearsInKeyLabel(keyId) {
   return /^key\b/i.test(title) ? title : `Key to ${title}`;
 }
 
+function buildGenusSpeciesHtml(entry) {
+  if (!entry || entry.rank !== 'GENUS') return '';
+  const allSpecies = findGenusSpecies(taxonIndex, entry);
+  if (!allSpecies.length) return '';
+
+  const ctx = getActiveBioregionContext();
+  const visibleSpecies = ctx
+    ? findGenusSpecies(taxonIndex, entry, { bioregionCode: ctx.code })
+    : allSpecies;
+
+  const heading = ctx
+    ? `Species in ${escapeHtml(ctx.name)} (${visibleSpecies.length})`
+    : `Species (${visibleSpecies.length})`;
+
+  if (!visibleSpecies.length && ctx) {
+    return `
+      <div class="genus-species-section">
+        <h4>${heading}</h4>
+        <div class="location-empty-notice">
+          <p>No species recorded in <strong>${escapeHtml(ctx.name)}</strong> (${allSpecies.length} elsewhere in Victoria).</p>
+          <button type="button" class="secondary" data-clear-location="true">Clear location</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const itemsHtml = visibleSpecies
+    .map(sp => {
+      const href = formatRoute({ view: 'taxon', taxonId: sp.id });
+      const vern = sp.vernacular
+        ? ` <span class="genus-species-vernacular">${escapeHtml(sp.vernacular)}</span>`
+        : '';
+      return `<li><a class="link scientific_name" href="${escapeHtml(href)}">${escapeHtml(sp.name)}</a>${vern}</li>`;
+    })
+    .join('');
+
+  return `
+    <div class="genus-species-section">
+      <h4>${heading}</h4>
+      <ul class="key-links genus-species-list">${itemsHtml}</ul>
+    </div>
+  `;
+}
+
+function refreshActiveGenusSpecies() {
+  if (currentRoute.view !== 'taxon' || !currentSpeciesId) return;
+  const entry = taxonIndex.get(currentSpeciesId);
+  if (!entry || entry.rank !== 'GENUS') return;
+  const existing = speciesElements.detail.querySelector('.genus-species-section');
+  const nextHtml = buildGenusSpeciesHtml(entry);
+  if (existing) {
+    if (nextHtml) {
+      existing.outerHTML = nextHtml;
+    } else {
+      existing.remove();
+    }
+  } else if (nextHtml) {
+    speciesElements.detail.insertAdjacentHTML('beforeend', nextHtml);
+  }
+}
+
 async function renderTaxonRoute(route, seq) {
   const taxonId = route.taxonId;
   refreshPhotoStatus();
@@ -2216,6 +2281,7 @@ async function renderTaxonRoute(route, seq) {
   const appearsIn = keyLinks
     ? `<h4>${appearsInHeading}</h4><ul class="key-links">${keyLinks}</ul>`
     : '';
+  const genusSpecies = buildGenusSpeciesHtml(entry);
 
   detail.innerHTML = `
     <h3 class="scientific_name">${escapeHtml(entry.name)}</h3>
@@ -2226,6 +2292,7 @@ async function renderTaxonRoute(route, seq) {
     ${ownKey}
     ${appearsIn}
     <p><a href="${escapeHtml(taxonUrlFromId(taxonId))}" target="_blank" rel="noopener">Open VicFlora entry</a></p>
+    ${genusSpecies}
   `;
   fillDescription(detail.querySelector('.taxon-description'), taxonId);
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -2908,6 +2975,20 @@ function setLocationFeedback(message, { isError = false } = {}) {
   el.classList.toggle('is-error', isError);
 }
 
+function updateLocationBanner(loc, activeView = currentRoute.view) {
+  const banner = locationElements.banner;
+  const nameEl = locationElements.bannerName;
+  if (!banner || !nameEl) return;
+  const visible = Boolean(loc && activeView !== 'location');
+  if (visible) {
+    nameEl.textContent = loc.bioregionName;
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+    nameEl.textContent = '';
+  }
+}
+
 function updateLocationHeader(loc) {
   const link = locationElements.headerLink;
   const label = locationElements.headerLabel;
@@ -3033,14 +3114,17 @@ function initLocation() {
 
   const initial = locationTracker.getLocation();
   updateLocationHeader(initial);
+  updateLocationBanner(initial);
   renderLocationStatus(initial);
 
   locationTracker.subscribe(loc => {
     searchIgnoreLocationFilter = false;
     updateLocationHeader(loc);
+    updateLocationBanner(loc);
     renderLocationStatus(loc);
     renderHomeQuickStart();
     renderUnifiedSearch();
+    refreshActiveGenusSpecies();
 
     for (const cached of multiSessions.values()) {
       syncMultiSessionLocationFilter(cached.session);

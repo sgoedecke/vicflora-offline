@@ -1476,6 +1476,84 @@ body.lightbox-open {
   margin: 0;
 }
 
+.location-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.55rem 0.9rem;
+  border-radius: 0.65rem;
+  border: 1px solid rgba(37, 99, 235, 0.28);
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--fg);
+  font-size: 0.9rem;
+}
+
+.location-banner-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.location-banner-icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.location-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-shrink: 0;
+}
+
+.location-banner-change {
+  color: var(--accent);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.location-banner-change:hover {
+  opacity: 0.85;
+}
+
+.location-banner-clear {
+  padding: 0.25rem 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.3;
+  background: var(--card-bg);
+}
+
+.genus-species-section {
+  margin-top: 1.25rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.genus-species-section h4 {
+  margin: 0 0 0.55rem;
+}
+
+.genus-species-list {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.genus-species-vernacular {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.genus-species-vernacular::before {
+  content: '— ';
+}
+
 .location-manual-section {
   display: flex;
   flex-direction: column;
@@ -1833,6 +1911,15 @@ code {
     border-color: rgba(56, 189, 248, 0.4);
     background: rgba(56, 189, 248, 0.14);
     color: #7dd3fc;
+  }
+
+  .location-banner {
+    border-color: rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.12);
+  }
+
+  .location-banner-clear {
+    background: rgba(15, 23, 42, 0.7);
   }
 
   .location-feedback.is-error {

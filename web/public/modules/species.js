@@ -47,6 +47,44 @@ export function findInfraspecificTaxa(index, taxonId) {
   return matches;
 }
 
+function extractGenusWord(name) {
+  return String(name || '')
+    .trim()
+    .replace(/^×\s*/, '')
+    .split(/\s+/)[0]
+    .toLowerCase();
+}
+
+// Finds all SPECIES entries belonging to a genus (matched by exact genus word),
+// optionally filtered to a single bioregion code (keeping unmapped species with br === 0).
+export function findGenusSpecies(index, genusEntryOrName, { bioregionCode = null } = {}) {
+  if (!index || typeof index.values !== 'function') return [];
+  const rawName =
+    typeof genusEntryOrName === 'string'
+      ? genusEntryOrName
+      : genusEntryOrName?.rank === 'GENUS'
+        ? genusEntryOrName.name
+        : '';
+  const genusWord = extractGenusWord(rawName);
+  if (!genusWord) return [];
+
+  let filterBit = 0;
+  if (bioregionCode && Array.isArray(index.bioregionCodes)) {
+    const idx = index.bioregionCodes.indexOf(String(bioregionCode));
+    if (idx >= 0) filterBit = 1 << idx;
+  }
+
+  const matches = [];
+  for (const entry of index.values()) {
+    if (entry.rank !== 'SPECIES' || !entry.name) continue;
+    if (extractGenusWord(entry.name) !== genusWord) continue;
+    if (filterBit && entry.br && (entry.br & filterBit) === 0) continue;
+    matches.push(entry);
+  }
+  matches.sort((a, b) => a.name.localeCompare(b.name));
+  return matches;
+}
+
 export function hasOwnDescription(taxon) {
   return Boolean(taxon?.html && /class="description"/.test(taxon.html));
 }
