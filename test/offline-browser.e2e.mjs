@@ -935,20 +935,27 @@ async function run() {
     );
     assert.match(speciesFromGenus, /^Hibbertia\s/);
 
-    // 5f. Test in-app Back/Forward buttons and verify Back/Forward skips search cleanly.
-    console.log('5f. Testing in-app Back/Forward history buttons and search-skipping behavior...');
+    // 5f. Test in-app Back/Forward buttons and committed search history (no per-keystroke clutter, Back returns to final search list).
+    console.log('5f. Testing in-app Back/Forward history buttons and committed search results history...');
     const taxonHashBeforeSearch = await cdp.eval(`window.location.hash`);
+    const historyLenBeforeSearch = await cdp.eval(`window.history.length`);
     await cdp.eval(`(() => {
       const input = document.getElementById('unified-search');
       input.focus();
-      input.value = 'Acacia';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      for (const q of ['Ac', 'Aca', 'Acac', 'Acacia']) {
+        input.value = q;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
     })()`);
     await waitFor(
       () =>
         cdp.eval(`document.body.classList.contains('is-searching') && document.querySelectorAll('#unified-search-results a.search-result-item[href^="#/taxon/"]').length > 0`),
       { timeoutMs: 5000, label: 'Acacia search takeover opened' }
     );
+    // Typing multiple keystrokes must NOT push any history entries.
+    const historyLenWhileTyping = await cdp.eval(`window.history.length`);
+    assert.equal(historyLenWhileTyping, historyLenBeforeSearch, 'Typing search keystrokes must not push history entries');
+
     await cdp.eval(`document.querySelector('#unified-search-results a.search-result-item[href^="#/taxon/"]').click()`);
     const acaciaFromSearch = await waitFor(
       () =>
@@ -958,16 +965,35 @@ async function run() {
           const inputVal = document.getElementById('unified-search')?.value || '';
           const backDisabled = document.getElementById('history-back-btn')?.disabled;
           const fwdDisabled = document.getElementById('history-forward-btn')?.disabled;
-          return hash !== ${JSON.stringify(taxonHashBeforeSearch)} && !searching && inputVal === '' && backDisabled === false && fwdDisabled === true
+          return hash !== ${JSON.stringify(taxonHashBeforeSearch)} && !hash.startsWith('#/search/') && !searching && inputVal === '' && backDisabled === false && fwdDisabled === true
             ? { hash, searching, inputVal, backDisabled, fwdDisabled }
             : null;
         })()`),
       { timeoutMs: 5000, label: 'navigated from search to Acacia taxon with cleared search and Back enabled' }
     );
 
-    // Click in-app Back -> skips search and returns straight to the Hibbertia species page, enabling Forward.
+    // Click in-app Back -> returns to the committed final search results list (#/search/Acacia) without focusing input.
     await cdp.eval(`document.getElementById('history-back-btn').click()`);
-    const afterInAppBack = await waitFor(
+    const backToSearchResults = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const hash = window.location.hash;
+          const searching = document.body.classList.contains('is-searching');
+          const input = document.getElementById('unified-search');
+          const resultsCount = document.querySelectorAll('#unified-search-results a.search-result-item').length;
+          const backDisabled = document.getElementById('history-back-btn')?.disabled;
+          const fwdDisabled = document.getElementById('history-forward-btn')?.disabled;
+          return hash === '#/search/Acacia' && searching && input?.value === 'Acacia' && resultsCount > 0 && backDisabled === false && fwdDisabled === false
+            ? { hash, searching, inputVal: input.value, inputFocused: document.activeElement === input, resultsCount }
+            : null;
+        })()`),
+      { timeoutMs: 5000, label: 'in-app Back returned to committed #/search/Acacia results list' }
+    );
+    assert.equal(backToSearchResults.inputFocused, false, 'Returning to search results should not pop up keyboard');
+
+    // Click in-app Back a second time -> returns straight to the Hibbertia species page (proving only 1 search entry was pushed).
+    await cdp.eval(`document.getElementById('history-back-btn').click()`);
+    const afterSecondBack = await waitFor(
       () =>
         cdp.eval(`(() => {
           const hash = window.location.hash;
@@ -978,12 +1004,18 @@ async function run() {
             ? { hash, searching, inputVal, fwdDisabled }
             : null;
         })()`),
-      { timeoutMs: 5000, label: 'in-app Back skipped search and returned to Hibbertia species' }
+      { timeoutMs: 5000, label: 'second in-app Back returned to Hibbertia species with search cleared' }
     );
-    assert.equal(afterInAppBack.searching, false);
-    assert.equal(afterInAppBack.inputVal, '');
+    assert.equal(afterSecondBack.searching, false);
+    assert.equal(afterSecondBack.inputVal, '');
 
-    // Click in-app Forward -> skips search and returns to the Acacia taxon, disabling Forward again.
+    // Forward once -> back to #/search/Acacia; Forward again -> back to the Acacia taxon.
+    await cdp.eval(`document.getElementById('history-forward-btn').click()`);
+    await waitFor(
+      () =>
+        cdp.eval(`window.location.hash === '#/search/Acacia' && document.body.classList.contains('is-searching')`),
+      { timeoutMs: 5000, label: 'first in-app Forward returned to #/search/Acacia' }
+    );
     await cdp.eval(`document.getElementById('history-forward-btn').click()`);
     const afterInAppForward = await waitFor(
       () =>
@@ -996,7 +1028,7 @@ async function run() {
             ? { hash, searching, fwdDisabled, backDisabled }
             : null;
         })()`),
-      { timeoutMs: 5000, label: 'in-app Forward returned to Acacia taxon' }
+      { timeoutMs: 5000, label: 'second in-app Forward returned to Acacia taxon' }
     );
     assert.equal(afterInAppForward.searching, false);
 

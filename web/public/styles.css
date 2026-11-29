@@ -416,7 +416,7 @@ body.is-searching {
 }
 
 body.is-searching header {
-  display: none;
+  padding: 0.7rem 1.5rem 0.5rem;
 }
 
 body.is-searching .search-band {
@@ -425,7 +425,7 @@ body.is-searching .search-band {
   z-index: 40;
   background: var(--card-bg);
   border-bottom: 1px solid var(--border);
-  padding: 0.75rem 1.5rem;
+  padding: 0.4rem 1.5rem 0.75rem;
 }
 
 body.is-searching .header-subtitle {
@@ -805,8 +805,12 @@ body.is-home #about-link {
     padding: 1.25rem 1rem 0.35rem;
   }
 
+  body.is-searching header {
+    padding: 0.65rem 1rem 0.45rem;
+  }
+
   body.is-searching .search-band {
-    padding: 0.7rem 1rem;
+    padding: 0.35rem 1rem 0.7rem;
   }
 
   main {

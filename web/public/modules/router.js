@@ -49,6 +49,10 @@ export function parseRoute(hash) {
     return { view: 'location' };
   }
 
+  if (section === 'search' && first) {
+    return { view: 'search', query: first, all: second === 'all' };
+  }
+
   return { view: 'home' };
 }
 
@@ -88,6 +92,11 @@ export function formatRoute(route) {
     return '#/location';
   }
 
+  if (route.view === 'search' && route.query) {
+    const encoded = encodeURIComponent(String(route.query));
+    return route.all ? `#/search/${encoded}/all` : `#/search/${encoded}`;
+  }
+
   return '#/';
 }
 
@@ -104,6 +113,9 @@ export function routesEqual(a, b) {
   }
   if (a.view === 'glossary') {
     return a.term === b.term;
+  }
+  if (a.view === 'search') {
+    return a.query === b.query && Boolean(a.all) === Boolean(b.all);
   }
   return true;
 }
@@ -250,6 +262,19 @@ export function createHistoryTracker({
     return getState();
   }
 
+  function pushUrl(nextUrl) {
+    if (!historyObj?.pushState) return getState();
+    currentIndex += 1;
+    maxIndex = currentIndex;
+    try {
+      historyObj.pushState(buildState(currentIndex), '', nextUrl);
+    } catch {
+      // Ignore SecurityError on restricted origins.
+    }
+    writeStorage();
+    return getState();
+  }
+
   function canGoBack() {
     return currentIndex > minIndex;
   }
@@ -274,6 +299,7 @@ export function createHistoryTracker({
     getState,
     onNavigate,
     replaceUrl,
+    pushUrl,
     canGoBack,
     canGoForward,
     back,

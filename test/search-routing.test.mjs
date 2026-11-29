@@ -68,6 +68,9 @@ test('parseRoute and formatRoute round-trip all supported hash routes', () => {
     ],
     ['#/about', { view: 'about' }, '#/about'],
     ['#/location', { view: 'location' }, '#/location'],
+    ['#/search/Acacia', { view: 'search', query: 'Acacia', all: false }, '#/search/Acacia'],
+    ['#/search/sweet%20bursaria/all', { view: 'search', query: 'sweet bursaria', all: true }, '#/search/sweet%20bursaria/all'],
+    ['#/search', { view: 'home' }, '#/'],
     ['#/unknown/path', { view: 'home' }, '#/']
   ];
 
@@ -368,6 +371,11 @@ test('createHistoryTracker tracks browser back/forward stack, replaceUrl, branch
         entries[pos].state = state;
         if (url !== undefined) entries[pos].url = url;
       },
+      pushState(state, _title, url) {
+        entries.splice(pos + 1);
+        entries.push({ url: url ?? entries[pos].url, state });
+        pos += 1;
+      },
       push(url) {
         entries.splice(pos + 1);
         entries.push({ url, state: null });
@@ -469,6 +477,18 @@ test('createHistoryTracker tracks browser back/forward stack, replaceUrl, branch
     minIndex: 0,
     maxIndex: 2
   });
+
+  // pushUrl synchronously commits a stamped entry (used to record committed search before result nav).
+  assert.deepEqual(reloaded.pushUrl('#/search/Acacia'), {
+    canGoBack: true,
+    canGoForward: false,
+    currentIndex: 3,
+    minIndex: 0,
+    maxIndex: 3
+  });
+  assert.equal(fake.locationObj.href, '#/search/Acacia');
+  assert.equal(reloaded.back(), true);
+  assert.equal(reloaded.onNavigate().currentIndex, 2);
 });
 
 test('manifest precaches search-index.json and router/search modules', async () => {

@@ -476,7 +476,7 @@ function initHistoryNav() {
     updateHistoryNavButtons();
   });
   window.addEventListener('pageshow', () => {
-    if (searchTakeoverOpen || searchElements.input?.value) {
+    if (currentRoute.view !== 'search' && (searchTakeoverOpen || searchElements.input?.value)) {
       clearUnifiedSearch({ focus: false });
       searchElements.input?.blur();
     }
@@ -536,10 +536,20 @@ function applyHashChange({ recordHistory = true } = {}) {
     hasInAppHistory = true;
   }
   currentRoute = nextRoute;
-  // Clear and dismiss search on route transitions so Back/Forward and PWA swipe gestures skip search cleanly.
-  clearUnifiedSearch({ focus: false });
-  if (document.activeElement === searchElements.input) {
-    searchElements.input.blur();
+  if (currentRoute.view === 'search') {
+    searchElements.input.value = currentRoute.query;
+    searchIgnoreLocationFilter = Boolean(currentRoute.all);
+    searchTakeoverOpen = true;
+    activeSearchIndex = -1;
+    if (document.activeElement === searchElements.input) {
+      searchElements.input.blur();
+    }
+    renderUnifiedSearch();
+  } else {
+    clearUnifiedSearch({ focus: false });
+    if (document.activeElement === searchElements.input) {
+      searchElements.input.blur();
+    }
   }
   renderRoute(currentRoute);
 }
@@ -551,7 +561,7 @@ async function renderRoute(route) {
     resetDichStackOnNextNav = false;
   }
 
-  if (route.view === 'home') {
+  if (route.view === 'home' || route.view === 'search') {
     renderUnifiedSearch();
     return;
   }
@@ -690,7 +700,8 @@ function renderUnifiedSearch() {
 
   searchElements.clear.hidden = query.length === 0;
 
-  const isSearching = trimmed.length >= 2 && searchTakeoverOpen;
+  const onSearchRoute = currentRoute.view === 'search';
+  const isSearching = onSearchRoute || (trimmed.length >= 2 && searchTakeoverOpen);
   const wasSearching = document.body.classList.contains('is-searching');
   document.body.classList.toggle('is-searching', isSearching);
   if (searchElements.cancel) {
@@ -711,6 +722,13 @@ function renderUnifiedSearch() {
 
   searchElements.results.hidden = false;
   searchElements.input.setAttribute('aria-expanded', 'true');
+
+  if (trimmed.length < 2) {
+    searchElements.results.innerHTML =
+      '<div class="search-empty">Type at least 2 characters to search species, common names, keys, or glossary.</div>';
+    activeSearchIndex = -1;
+    return;
+  }
 
   if (!unifiedSearchIndex) {
     searchElements.results.innerHTML = '<p class="search-empty">Loading search index…</p>';
@@ -916,6 +934,54 @@ function clearUnifiedSearch({ focus = false } = {}) {
   if (focus) searchElements.input.focus();
 }
 
+function exitSearch() {
+  searchElements.input.blur();
+  if (currentRoute.view === 'search') {
+    if (historyTracker.canGoBack()) {
+      historyTracker.back();
+    } else {
+      navigateTo({ view: 'home' }, { replace: true });
+    }
+    return;
+  }
+  clearUnifiedSearch({ focus: false });
+}
+
+// Commits the final search query as a single history entry right before navigating
+// to a chosen result, so Back returns to the search results without per-keystroke clutter.
+function commitSearchAndNavigate(targetRoute) {
+  if (routesEqual(currentRoute, targetRoute)) {
+    clearUnifiedSearch({ focus: false });
+    searchElements.input.blur();
+    return;
+  }
+  const trimmed = searchElements.input.value.trim();
+  if (trimmed.length >= 2) {
+    const searchRoute = {
+      view: 'search',
+      query: trimmed,
+      all: Boolean(searchIgnoreLocationFilter)
+    };
+    const searchHash = formatRoute(searchRoute);
+    if (currentRoute.view === 'search') {
+      if (!routesEqual(currentRoute, searchRoute)) {
+        historyTracker.replaceUrl(searchHash);
+        currentRoute = searchRoute;
+      }
+    } else {
+      historyTracker.pushUrl(searchHash);
+      previousRoute = currentRoute;
+      currentRoute = searchRoute;
+      hasInAppHistory = true;
+      updateHistoryNavButtons();
+    }
+  } else {
+    clearUnifiedSearch({ focus: false });
+  }
+  searchElements.input.blur();
+  navigateTo(targetRoute);
+}
+
 function initUnifiedSearch() {
   searchElements.input.addEventListener('input', () => {
     searchTakeoverOpen = searchElements.input.value.trim().length >= 2;
@@ -946,28 +1012,18 @@ function initUnifiedSearch() {
     if (event.key === 'Enter' && !searchElements.results.hidden && links.length) {
       event.preventDefault();
       const target = links[activeSearchIndex >= 0 ? activeSearchIndex : 0];
-      if (target) {
-        const href = target.getAttribute('href');
-        clearUnifiedSearch({ focus: false });
-        searchElements.input.blur();
-        if (href) {
-          const parsed = parseRoute(href);
-          if (parsed.view === 'key') resetDichStackOnNextNav = true;
-          navigateTo(parsed);
-        }
+      const href = target?.getAttribute('href');
+      if (href) {
+        const parsed = parseRoute(href);
+        if (parsed.view === 'key') resetDichStackOnNextNav = true;
+        commitSearchAndNavigate(parsed);
       }
       return;
     }
     if (event.key === 'Escape') {
-      if (searchTakeoverOpen) {
+      if (searchTakeoverOpen || currentRoute.view === 'search') {
         event.preventDefault();
-        if (currentRoute.view === 'home') {
-          clearUnifiedSearch({ focus: false });
-        } else {
-          searchTakeoverOpen = false;
-          renderUnifiedSearch();
-        }
-        searchElements.input.blur();
+        exitSearch();
       } else if (searchElements.input.value) {
         event.preventDefault();
         clearUnifiedSearch({ focus: true });
@@ -980,8 +1036,7 @@ function initUnifiedSearch() {
   });
 
   searchElements.cancel?.addEventListener('click', () => {
-    clearUnifiedSearch({ focus: false });
-    searchElements.input.blur();
+    exitSearch();
   });
 
   searchElements.results.addEventListener('click', event => {
@@ -990,6 +1045,14 @@ function initUnifiedSearch() {
       event.preventDefault();
       event.stopPropagation();
       searchIgnoreLocationFilter = toggleBtn.dataset.searchLocationToggle === 'all';
+      if (currentRoute.view === 'search') {
+        const trimmed = searchElements.input.value.trim();
+        if (trimmed.length >= 2) {
+          const updatedRoute = { view: 'search', query: trimmed, all: searchIgnoreLocationFilter };
+          historyTracker.replaceUrl(formatRoute(updatedRoute));
+          currentRoute = updatedRoute;
+        }
+      }
       renderUnifiedSearch();
       return;
     }
@@ -999,9 +1062,7 @@ function initUnifiedSearch() {
         return;
       }
       event.preventDefault();
-      clearUnifiedSearch({ focus: false });
-      searchElements.input.blur();
-      navigateTo({ view: 'location' });
+      commitSearchAndNavigate({ view: 'location' });
       return;
     }
     const link = event.target.closest('.search-result-item');
@@ -1011,13 +1072,10 @@ function initUnifiedSearch() {
       }
       event.preventDefault();
       const href = link.getAttribute('href');
-      if (href && parseRoute(href).view === 'key') {
-        resetDichStackOnNextNav = true;
-      }
-      clearUnifiedSearch({ focus: false });
-      searchElements.input.blur();
       if (href) {
-        navigateTo(parseRoute(href));
+        const parsed = parseRoute(href);
+        if (parsed.view === 'key') resetDichStackOnNextNav = true;
+        commitSearchAndNavigate(parsed);
       }
     }
   });
