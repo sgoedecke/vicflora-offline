@@ -512,13 +512,13 @@ async function run() {
           if (imgs.length < 2 || imgs.some(img => !img.complete || img.naturalWidth <= 0)) return null;
           const hasSvg = Boolean(detail.querySelector('svg.bioregion-map-svg path'));
           if (!hasSvg) return null;
-          const glossBtns = detail.querySelectorAll('button.gloss-term').length;
+          const glossTerms = detail.querySelectorAll('.gloss[data-gloss]').length;
           const descLen = (detail.textContent || '').trim().length;
           return {
             srcs: imgs.map(i => i.src),
             sizes: imgs.map(i => i.naturalWidth + 'x' + i.naturalHeight),
             hasSvg,
-            glossBtns,
+            glossTerms,
             descLen
           };
         })()`),
@@ -543,19 +543,55 @@ async function run() {
     assert.ok(lightboxImg.src.startsWith('blob:'));
     await cdp.eval(`document.querySelector('.photo-lightbox-close').click()`);
 
-    // Test glossary popover if glossary terms are present in this description.
-    if (profileCheck.glossBtns > 0) {
-      await cdp.eval(`document.querySelector('#species-detail button.gloss-term').click()`);
-      const popoverText = await waitFor(
-        () =>
-          cdp.eval(`(() => {
-            const p = document.getElementById('gloss-popover');
-            return p && !p.hidden ? p.textContent.trim() : null;
-          })()`),
-        { timeoutMs: 5000, label: 'glossary popover' }
-      );
-      assert.ok(popoverText.length > 10);
-    }
+    // Test glossary popover open, switching directly to another definition without closing, and close.
+    assert.ok(profileCheck.glossTerms >= 2, `Expected at least 2 glossary terms in profile, got ${profileCheck.glossTerms}`);
+    const glossSwitchResult = await cdp.eval(`(() => {
+      const terms = Array.from(document.querySelectorAll('#species-detail .gloss[data-gloss]'));
+      const first = terms[0];
+      const second = terms.find(el => el.dataset.gloss.toLowerCase() !== first.dataset.gloss.toLowerCase());
+      if (!first || !second) return null;
+
+      first.click();
+      const popover = document.getElementById('gloss-popover');
+      const firstTitle = popover && !popover.hidden ? popover.querySelector('h3')?.textContent?.trim() : null;
+      const firstActive = first.classList.contains('is-active');
+      const firstInteractive = first.getAttribute('role') === 'button' && first.tabIndex === 0;
+
+      // Click a different glossary term while the popover is still open (without closing first).
+      second.click();
+      const secondTitle = popover && !popover.hidden ? popover.querySelector('h3')?.textContent?.trim() : null;
+      const firstStillActive = first.classList.contains('is-active');
+      const secondActive = second.classList.contains('is-active');
+
+      // Close via close button and confirm state clears.
+      popover.querySelector('.gloss-close')?.click();
+      const closedHidden = popover.hidden;
+      const secondAfterClose = second.classList.contains('is-active');
+
+      return {
+        firstTitle,
+        secondTitle,
+        firstActive,
+        firstInteractive,
+        firstStillActive,
+        secondActive,
+        closedHidden,
+        secondAfterClose
+      };
+    })()`);
+    assert.ok(glossSwitchResult, 'Expected two distinct glossary terms in profile description');
+    assert.ok(glossSwitchResult.firstTitle && glossSwitchResult.secondTitle, 'Expected both glossary titles to render');
+    assert.notEqual(
+      glossSwitchResult.firstTitle,
+      glossSwitchResult.secondTitle,
+      'Clicking a second glossary term while popover is open must switch definitions immediately'
+    );
+    assert.equal(glossSwitchResult.firstInteractive, true);
+    assert.equal(glossSwitchResult.firstActive, true);
+    assert.equal(glossSwitchResult.firstStillActive, false);
+    assert.equal(glossSwitchResult.secondActive, true);
+    assert.equal(glossSwitchResult.closedHidden, true);
+    assert.equal(glossSwitchResult.secondAfterClose, false);
 
     // Verify geolocation was NEVER auto-prompted when rendering the species bioregion map.
     const geoCallsBeforeOptIn = await cdp.eval(`window.__geoCallCount || 0`);

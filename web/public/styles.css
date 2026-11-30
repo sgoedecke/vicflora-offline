@@ -2126,23 +2126,38 @@ body.lightbox-open {
   text-decoration-color: color-mix(in srgb, var(--accent) 75%, currentColor);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
-  cursor: help;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(37, 99, 235, 0.16);
 }
 
-.gloss:hover,
-.gloss:focus-visible {
+@media (hover: hover) and (pointer: fine) {
+  .gloss {
+    cursor: help;
+  }
+
+  .gloss:hover {
+    text-decoration-style: solid;
+    text-decoration-color: var(--accent);
+  }
+}
+
+.gloss:focus-visible,
+.gloss.is-active {
   text-decoration-style: solid;
   text-decoration-color: var(--accent);
 }
 
 .gloss-popover {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: 1rem;
-  transform: translateX(-50%);
+  margin-inline: auto;
   width: min(560px, calc(100vw - 2rem));
   max-height: 50vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--popover-bg);
   color: var(--fg);
   border: 1px solid var(--border);

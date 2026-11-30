@@ -2556,7 +2556,19 @@ async function renderGlossaryRoute(route, seq) {
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
-function showGlossaryTerm(word) {
+let activeGlossaryTrigger = null;
+
+function setActiveGlossaryTrigger(triggerEl) {
+  if (activeGlossaryTrigger && activeGlossaryTrigger !== triggerEl) {
+    activeGlossaryTrigger.classList.remove('is-active');
+  }
+  activeGlossaryTrigger = triggerEl && !glossaryPopover.contains(triggerEl) ? triggerEl : null;
+  if (activeGlossaryTrigger) {
+    activeGlossaryTrigger.classList.add('is-active');
+  }
+}
+
+function showGlossaryTerm(word, triggerEl = null) {
   const term = glossary?.lookup(word);
   if (!term) return;
   const related = term.related
@@ -2579,10 +2591,13 @@ function showGlossaryTerm(word) {
   linkifyGlossaryDefinition(glossaryPopover.querySelector('.gloss-definition'), {
     mode: 'popover'
   });
+  setActiveGlossaryTrigger(triggerEl);
+  glossaryPopover.scrollTop = 0;
   glossaryPopover.hidden = false;
 }
 
 function hideGlossaryTerm() {
+  setActiveGlossaryTrigger(null);
   glossaryPopover.hidden = true;
 }
 
@@ -2592,21 +2607,33 @@ function initGlossary() {
   document.addEventListener(
     'click',
     event => {
-      const term = event.target.closest('[data-gloss]');
+      const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+      const term = target?.closest('[data-gloss]');
       if (term) {
         event.preventDefault();
         event.stopPropagation();
-        showGlossaryTerm(term.dataset.gloss);
+        showGlossaryTerm(term.dataset.gloss, term);
         return;
       }
-      if (!glossaryPopover.hidden && (!glossaryPopover.contains(event.target) || event.target.closest('.gloss-close'))) {
+      if (!glossaryPopover.hidden && (!target || !glossaryPopover.contains(target) || target.closest('.gloss-close'))) {
         hideGlossaryTerm();
       }
     },
     true
   );
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') hideGlossaryTerm();
+    if (event.key === 'Escape') {
+      hideGlossaryTerm();
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+      const term = target?.closest('.gloss[data-gloss]');
+      if (term) {
+        event.preventDefault();
+        showGlossaryTerm(term.dataset.gloss, term);
+      }
+    }
   });
 }
 

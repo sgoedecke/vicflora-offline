@@ -47,6 +47,89 @@ test('glossary pattern skips stop terms but matches multi-word terms', () => {
   assert.deepEqual(matches, ['lobes', 'doubly  toothed']);
 });
 
+test('glossary annotate makes profile terms interactive buttons while avoiding nested buttons inside lead buttons', () => {
+  const created = [];
+  const makeTextNode = (value, parent) => ({
+    nodeValue: value,
+    parentElement: parent,
+    replacedWith: null,
+    replaceWith(frag) {
+      this.replacedWith = frag;
+    }
+  });
+
+  const paragraph = { closest: () => null };
+  const leadButton = { closest: sel => (sel === 'button' ? leadButton : null) };
+  const textNodes = [
+    makeTextNode('Leaf lobes are present.', paragraph),
+    makeTextNode('Leaf lobes on lead.', leadButton)
+  ];
+
+  const prevDocument = globalThis.document;
+  const prevNodeFilter = globalThis.NodeFilter;
+  globalThis.NodeFilter = { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 };
+  globalThis.document = {
+    createTreeWalker(_root, _whatToShow, filter) {
+      let i = -1;
+      return {
+        currentNode: null,
+        nextNode() {
+          while (++i < textNodes.length) {
+            if (filter.acceptNode(textNodes[i]) === 1) {
+              this.currentNode = textNodes[i];
+              return true;
+            }
+          }
+          return false;
+        }
+      };
+    },
+    createDocumentFragment() {
+      const children = [];
+      return {
+        children,
+        append(...items) {
+          children.push(...items);
+        }
+      };
+    },
+    createElement(tag) {
+      const attrs = {};
+      const el = {
+        tagName: tag.toUpperCase(),
+        className: '',
+        dataset: {},
+        textContent: '',
+        attrs,
+        setAttribute(k, v) {
+          attrs[k] = v;
+        }
+      };
+      created.push(el);
+      return el;
+    }
+  };
+
+  try {
+    glossary.annotate({});
+  } finally {
+    globalThis.document = prevDocument;
+    globalThis.NodeFilter = prevNodeFilter;
+  }
+
+  assert.equal(created.length, 2);
+  const [profileSpan, buttonSpan] = created;
+  assert.equal(profileSpan.className, 'gloss');
+  assert.equal(profileSpan.dataset.gloss, 'lobes');
+  assert.equal(profileSpan.attrs.role, 'button');
+  assert.equal(profileSpan.tabIndex, 0);
+
+  assert.equal(buttonSpan.className, 'gloss');
+  assert.equal(buttonSpan.dataset.gloss, 'lobes');
+  assert.equal(buttonSpan.attrs.role, undefined);
+  assert.equal(buttonSpan.tabIndex, undefined);
+});
+
 test('species search matches scientific and common names directly from species-index', () => {
   const id = 'e4bf52c9-a442-45ec-ad1f-7b7106764dbd';
   const compiledKeys = {

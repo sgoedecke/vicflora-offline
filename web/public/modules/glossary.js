@@ -59,6 +59,7 @@ export class Glossary {
 
     for (const node of nodes) {
       const text = node.nodeValue;
+      const insideButton = Boolean(node.parentElement?.closest('button'));
       this.pattern.lastIndex = 0;
       let match;
       let last = 0;
@@ -69,6 +70,10 @@ export class Glossary {
         const span = document.createElement('span');
         span.className = 'gloss';
         span.dataset.gloss = match[0];
+        if (!insideButton) {
+          span.setAttribute('role', 'button');
+          span.tabIndex = 0;
+        }
         span.textContent = match[0];
         fragment.append(span);
         last = match.index + match[0].length;
