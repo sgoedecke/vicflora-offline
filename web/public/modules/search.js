@@ -231,7 +231,14 @@ export function createSearchIndex(raw = {}, taxonSource = null, glossarySource =
 export function searchUnified(
   index,
   query,
-  { multiLimit = 5, dichLimit = 8, taxonLimit = 20, glossaryLimit = 8, bioregionCode = null } = {}
+  {
+    multiLimit = 5,
+    dichLimit = 8,
+    taxonLimit = 20,
+    glossaryLimit = 8,
+    bioregionCode = null,
+    bioregionCodes = null
+  } = {}
 ) {
   const q = normalizeQuery(query);
   if (!index || q.length < 2) {
@@ -246,12 +253,27 @@ export function searchUnified(
       totalMatchingTaxa: 0,
       filteredOutTaxa: 0,
       bioregionCode: null,
+      bioregionCodes: [],
       total: 0
     };
   }
 
-  const filterBit = bioregionCode ? index.bioregionBitByCode?.get(String(bioregionCode)) || 0 : 0;
-  const activeBioregionCode = filterBit ? String(bioregionCode) : null;
+  const requestedCodes = Array.isArray(bioregionCodes)
+    ? bioregionCodes
+    : bioregionCode
+      ? [bioregionCode]
+      : [];
+  let filterBit = 0;
+  const activeBioregionCodes = [];
+  for (const rawCode of requestedCodes) {
+    const code = String(rawCode || '').trim();
+    const bit = code ? index.bioregionBitByCode?.get(code) || 0 : 0;
+    if (bit && (filterBit & bit) === 0) {
+      filterBit |= bit;
+      activeBioregionCodes.push(code);
+    }
+  }
+  const activeBioregionCode = activeBioregionCodes.length === 1 ? activeBioregionCodes[0] : null;
 
   const alts = singularVariants(q);
   const tokens = q.split(' ').filter(Boolean);
@@ -389,6 +411,7 @@ export function searchUnified(
     totalMatchingTaxa,
     filteredOutTaxa,
     bioregionCode: activeBioregionCode,
+    bioregionCodes: activeBioregionCodes,
     total: multiAccessKeys.length + dichotomousKeys.length + taxa.length + glossaryTerms.length
   };
 }

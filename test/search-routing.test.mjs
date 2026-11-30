@@ -269,6 +269,17 @@ test('searchUnified filters Taxa & Species and Dichotomous Keys by bioregionCode
   assert.equal(mumAdiantum.filteredOutTaxa, allAdiantum.totalMatchingTaxa);
   assert.equal(mumAdiantum.filteredOutDichKeys, allAdiantum.totalMatchingDichKeys);
 
+  // Multi-bioregion area filtering (union of bioregions) returns a superset of each single bioregion.
+  const gipAcacia = searchUnified(searchIndex, 'Acacia', { taxonLimit: 500, bioregionCode: 'GipP' });
+  const unionAcacia = searchUnified(searchIndex, 'Acacia', {
+    taxonLimit: 500,
+    bioregionCodes: ['MuM', 'GipP']
+  });
+  assert.deepEqual(unionAcacia.bioregionCodes, ['MuM', 'GipP']);
+  assert.ok(unionAcacia.taxa.length > mumAcacia.taxa.length);
+  assert.ok(unionAcacia.taxa.length > gipAcacia.taxa.length);
+  assert.ok(unionAcacia.taxa.length <= allAcacia.taxa.length);
+
   // Glossary terms remain unaffected when a bioregion filter is active.
   const mumGlossary = searchUnified(searchIndex, 'actinomorphic', { bioregionCode: 'MuM' });
   assert.equal(mumGlossary.glossaryTerms[0]?.name, 'actinomorphic');

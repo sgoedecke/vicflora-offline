@@ -60,7 +60,7 @@
               <input
                 id="unified-search"
                 type="search"
-                placeholder="Search flora"
+                placeholder="Search Victorian flora"
                 autocomplete="off"
                 spellcheck="false"
                 aria-label="Search species, common names, keys, or glossary"
@@ -227,7 +227,7 @@
           </div>
           <h2>Set my location</h2>
           <p class="muted location-intro">
-            Choose where you are in Victoria to filter search results and show your position on species distribution maps. Saved only on this device — GPS is never requested unless you ask.
+            Choose where you are in Victoria to filter search results and keys.
           </p>
 
           <div class="location-status-box">
@@ -242,8 +242,22 @@
           </div>
 
           <div class="location-manual-section">
-            <p class="location-map-hint">Or tap anywhere on the map of Victoria to drop a pin:</p>
+            <p class="location-map-hint">Tap on the map of Victoria to drop a pin and adjust the radius to cover an area:</p>
             <div id="location-map-host" class="location-map-host"></div>
+            <div id="location-radius-control" class="location-radius-control">
+              <label for="location-radius-slider" class="field-label">Radius</label>
+              <input
+                id="location-radius-slider"
+                class="location-radius-slider"
+                type="range"
+                min="0"
+                max="200"
+                step="5"
+                value="0"
+                aria-label="Area radius"
+              />
+            </div>
+            <p id="location-covered-regions" class="location-covered-regions muted" hidden></p>
             <label class="control-field select-field location-region-field">
               <span class="field-label">Or choose a bioregion</span>
               <span class="select-wrap">

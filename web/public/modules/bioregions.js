@@ -72,6 +72,129 @@ export function pointInRegion(x, y, region) {
   return false;
 }
 
+export const KM_PER_DEG_LAT = 111.32;
+export const MAX_AREA_RADIUS_KM = 200;
+
+export function normalizeRadiusKm(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(MAX_AREA_RADIUS_KM, Math.round(num));
+}
+
+export function kmToSvgRadius(radiusKm, projection) {
+  const km = normalizeRadiusKm(radiusKm);
+  if (!km || !projection || !Number.isFinite(projection.scale) || projection.scale <= 0) return 0;
+  return (km / KM_PER_DEG_LAT) * projection.scale;
+}
+
+export function pointToSegmentDistSq(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) {
+    const ex = px - x1;
+    const ey = py - y1;
+    return ex * ex + ey * ey;
+  }
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const projX = x1 + t * dx;
+  const projY = y1 + t * dy;
+  const ex = px - projX;
+  const ey = py - projY;
+  return ex * ex + ey * ey;
+}
+
+function ringWithinRadius(cx, cy, radiusSq, flat) {
+  if (!Array.isArray(flat) || flat.length < 6) return false;
+  const n = flat.length;
+  for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
+    if (pointToSegmentDistSq(cx, cy, flat[j], flat[j + 1], flat[i], flat[i + 1]) <= radiusSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function circleIntersectsRegion(cx, cy, radiusSvg, region) {
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !region?.polygons?.length) return false;
+  if (pointInRegion(cx, cy, region)) return true;
+  if (!Number.isFinite(radiusSvg) || radiusSvg <= 0) return false;
+  const radiusSq = radiusSvg * radiusSvg;
+  for (const poly of region.polygons) {
+    for (const ring of poly) {
+      if (ringWithinRadius(cx, cy, radiusSq, ring)) return true;
+    }
+  }
+  return false;
+}
+
+export function findRegionsInCircle(cx, cy, radiusKm, bioregionData) {
+  const regions = bioregionData?.regions;
+  const projection = bioregionData?.projection;
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Array.isArray(regions) || !projection) {
+    return [];
+  }
+  const centerRegion = findRegionAtPoint(cx, cy, regions);
+  const radiusSvg = kmToSvgRadius(radiusKm, projection);
+  if (radiusSvg <= 0) {
+    return centerRegion ? [centerRegion] : [];
+  }
+  const matches = [];
+  for (const region of regions) {
+    if (circleIntersectsRegion(cx, cy, radiusSvg, region)) {
+      matches.push(region);
+    }
+  }
+  matches.sort((a, b) => {
+    if (centerRegion) {
+      if (a.code === centerRegion.code) return -1;
+      if (b.code === centerRegion.code) return 1;
+    }
+    return a.name.localeCompare(b.name);
+  });
+  return matches;
+}
+
+export function getLocationBioregionCodes(loc) {
+  if (!loc) return [];
+  if (Array.isArray(loc.bioregionCodes) && loc.bioregionCodes.length) {
+    return loc.bioregionCodes;
+  }
+  return loc.bioregionCode ? [loc.bioregionCode] : [];
+}
+
+export function getLocationBioregionNames(loc) {
+  if (!loc) return [];
+  if (Array.isArray(loc.bioregionNames) && loc.bioregionNames.length) {
+    return loc.bioregionNames;
+  }
+  return loc.bioregionName ? [loc.bioregionName] : loc.bioregionCode ? [loc.bioregionCode] : [];
+}
+
+export function formatLocationAreaLabel(loc) {
+  if (!loc) return '';
+  const codes = getLocationBioregionCodes(loc);
+  const radiusKm = normalizeRadiusKm(loc.radiusKm);
+  if (radiusKm > 0 && codes.length > 1) {
+    return `${radiusKm} km around ${loc.bioregionName} (${codes.length} bioregions)`;
+  }
+  if (codes.length > 1) {
+    return `${loc.bioregionName} + ${codes.length - 1} more`;
+  }
+  return loc.bioregionName || loc.bioregionCode || '';
+}
+
+export function formatLocationShortLabel(loc) {
+  if (!loc) return '';
+  const codes = getLocationBioregionCodes(loc);
+  if (codes.length > 1) {
+    return `${loc.bioregionName} +${codes.length - 1}`;
+  }
+  return loc.bioregionName || loc.bioregionCode || '';
+}
+
 export function findRegionAtPoint(x, y, regions) {
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Array.isArray(regions)) return null;
   for (const region of regions) {
@@ -245,6 +368,30 @@ export function sanitizeStoredLocation(raw) {
   const bioregionCode = typeof raw.bioregionCode === 'string' ? raw.bioregionCode.trim() : '';
   const bioregionName = typeof raw.bioregionName === 'string' ? raw.bioregionName.trim() : '';
   if (!source || !Number.isFinite(lat) || !Number.isFinite(lon) || !bioregionCode) return null;
+  const radiusKm = normalizeRadiusKm(raw.radiusKm);
+  const rawCodes = Array.isArray(raw.bioregionCodes)
+    ? raw.bioregionCodes.map(c => String(c || '').trim()).filter(Boolean)
+    : [];
+  const rawNames = Array.isArray(raw.bioregionNames)
+    ? raw.bioregionNames.map(n => String(n || '').trim()).filter(Boolean)
+    : [];
+  const bioregionCodes = [];
+  const bioregionNames = [];
+  const seen = new Set();
+  const primaryName = bioregionName || bioregionCode;
+  if (rawCodes.length) {
+    for (let i = 0; i < rawCodes.length; i += 1) {
+      const code = rawCodes[i];
+      if (seen.has(code)) continue;
+      seen.add(code);
+      bioregionCodes.push(code);
+      bioregionNames.push(rawNames[i] || (code === bioregionCode ? primaryName : code));
+    }
+  }
+  if (!seen.has(bioregionCode)) {
+    bioregionCodes.unshift(bioregionCode);
+    bioregionNames.unshift(primaryName);
+  }
   const updatedAt = Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : Date.now();
   return {
     version: 1,
@@ -252,7 +399,10 @@ export function sanitizeStoredLocation(raw) {
     lat,
     lon,
     bioregionCode,
-    bioregionName: bioregionName || bioregionCode,
+    bioregionName: primaryName,
+    radiusKm,
+    bioregionCodes,
+    bioregionNames,
     updatedAt
   };
 }
@@ -289,7 +439,13 @@ export class LocationTracker {
   }
 
   getLocation() {
-    return this.location ? { ...this.location } : null;
+    return this.location
+      ? {
+          ...this.location,
+          bioregionCodes: [...this.location.bioregionCodes],
+          bioregionNames: [...this.location.bioregionNames]
+        }
+      : null;
   }
 
   isSupported() {
@@ -363,7 +519,7 @@ export class LocationTracker {
     this.notify();
   }
 
-  setManualPoint(x, y, bioregionData) {
+  setManualPoint(x, y, bioregionData, { radiusKm = undefined } = {}) {
     const regions = bioregionData?.regions;
     const projection = bioregionData?.projection;
     if (!Array.isArray(regions) || !projection) {
@@ -377,6 +533,11 @@ export class LocationTracker {
     if (!coords) {
       return { ok: false, reason: 'outside-victoria' };
     }
+    const effectiveRadius = normalizeRadiusKm(
+      radiusKm !== undefined ? radiusKm : this.location?.radiusKm || 0
+    );
+    const covered = findRegionsInCircle(x, y, effectiveRadius, bioregionData);
+    const areaRegions = covered.length ? covered : [region];
     this.requestSeq += 1;
     this.gpsPending = false;
     const location = this.saveLocation({
@@ -386,6 +547,43 @@ export class LocationTracker {
       lon: coords.lon,
       bioregionCode: region.code,
       bioregionName: region.name,
+      radiusKm: effectiveRadius,
+      bioregionCodes: areaRegions.map(r => r.code),
+      bioregionNames: areaRegions.map(r => r.name),
+      updatedAt: Date.now()
+    });
+    return { ok: true, location };
+  }
+
+  setRadiusKm(radiusKm, bioregionData) {
+    const regions = bioregionData?.regions;
+    const projection = bioregionData?.projection;
+    if (!Array.isArray(regions) || !projection) {
+      return { ok: false, reason: 'no-map-data' };
+    }
+    if (!this.location) {
+      return { ok: false, reason: 'no-location' };
+    }
+    const pt = projectCoords(this.location.lat, this.location.lon, projection);
+    if (!pt) {
+      return { ok: false, reason: 'outside-victoria' };
+    }
+    const centerRegion =
+      regions.find(r => r.code === this.location.bioregionCode) ||
+      findRegionAtPoint(pt.x, pt.y, regions);
+    if (!centerRegion) {
+      return { ok: false, reason: 'outside-victoria' };
+    }
+    const nextRadius = normalizeRadiusKm(radiusKm);
+    const covered = findRegionsInCircle(pt.x, pt.y, nextRadius, bioregionData);
+    const areaRegions = covered.length ? covered : [centerRegion];
+    const location = this.saveLocation({
+      ...this.location,
+      bioregionCode: centerRegion.code,
+      bioregionName: centerRegion.name,
+      radiusKm: nextRadius,
+      bioregionCodes: areaRegions.map(r => r.code),
+      bioregionNames: areaRegions.map(r => r.name),
       updatedAt: Date.now()
     });
     return { ok: true, location };
@@ -415,6 +613,9 @@ export class LocationTracker {
       lon: coords.lon,
       bioregionCode: region.code,
       bioregionName: region.name,
+      radiusKm: 0,
+      bioregionCodes: [region.code],
+      bioregionNames: [region.name],
       updatedAt: Date.now()
     });
     return { ok: true, location };
@@ -444,7 +645,7 @@ export class LocationTracker {
     }
   }
 
-  async requestGpsLocation(bioregionData) {
+  async requestGpsLocation(bioregionData, { radiusKm = undefined } = {}) {
     if (!this.isSupported()) {
       return { ok: false, reason: 'unsupported' };
     }
@@ -468,6 +669,11 @@ export class LocationTracker {
       if (!pt || !region) {
         return { ok: false, reason: 'outside-victoria' };
       }
+      const effectiveRadius = normalizeRadiusKm(
+        radiusKm !== undefined ? radiusKm : this.location?.radiusKm || 0
+      );
+      const covered = findRegionsInCircle(pt.x, pt.y, effectiveRadius, bioregionData);
+      const areaRegions = covered.length ? covered : [region];
       const location = this.saveLocation({
         version: 1,
         source: 'gps',
@@ -475,6 +681,9 @@ export class LocationTracker {
         lon,
         bioregionCode: region.code,
         bioregionName: region.name,
+        radiusKm: effectiveRadius,
+        bioregionCodes: areaRegions.map(r => r.code),
+        bioregionNames: areaRegions.map(r => r.name),
         updatedAt: Date.now()
       });
       return { ok: true, location };
@@ -584,9 +793,10 @@ export function createBioregionMap(bioregionData, taxonBioregions, { proseContai
   const regionsLayer = createSvgElement('g', { class: 'bioregion-layer' });
   const userLayer = createSvgElement('g', { class: 'bioregion-user-layer', hidden: 'true' });
 
+  const userRadius = createSvgElement('circle', { class: 'bioregion-radius-circle', hidden: 'true' });
   const userHalo = createSvgElement('circle', { class: 'bioregion-user-halo', r: '20' });
   const userDot = createSvgElement('circle', { class: 'bioregion-user-dot', r: '9' });
-  userLayer.append(userHalo, userDot);
+  userLayer.append(userRadius, userHalo, userDot);
 
   // Render absent regions first so recorded regions draw cleanly on top along shared edges.
   const orderedRegions = [...regions].sort((a, b) => {
@@ -660,16 +870,29 @@ export function createBioregionMap(bioregionData, taxonBioregions, { proseContai
     const userRegion = userPoint ? findRegionAtPoint(userPoint.x, userPoint.y, regions) : null;
 
     if (userPoint && userRegion) {
-      userHalo.setAttribute('cx', userPoint.x.toFixed(1));
-      userHalo.setAttribute('cy', userPoint.y.toFixed(1));
+      const radiusSvg = kmToSvgRadius(loc?.radiusKm, projection);
+      if (radiusSvg > 0) {
+        userRadius.setAttribute('cx', userPoint.x.toFixed(1));
+        userRadius.setAttribute('cy', userPoint.y.toFixed(1));
+        userRadius.setAttribute('r', radiusSvg.toFixed(1));
+        userRadius.removeAttribute('hidden');
+        userHalo.setAttribute('hidden', 'true');
+      } else {
+        userRadius.setAttribute('hidden', 'true');
+        userHalo.setAttribute('cx', userPoint.x.toFixed(1));
+        userHalo.setAttribute('cy', userPoint.y.toFixed(1));
+        userHalo.removeAttribute('hidden');
+      }
       userDot.setAttribute('cx', userPoint.x.toFixed(1));
       userDot.setAttribute('cy', userPoint.y.toFixed(1));
       userLayer.removeAttribute('hidden');
       userLegendItem.hidden = false;
-      userLegendItem.title = `Your location: ${userRegion.name} (click to change)`;
+      const areaLabel = formatLocationAreaLabel(loc) || userRegion.name;
+      userLegendItem.title = `Your location: ${areaLabel} (click to change)`;
       setLocationLink.hidden = true;
     } else {
       userLayer.setAttribute('hidden', 'true');
+      userRadius.setAttribute('hidden', 'true');
       userLegendItem.hidden = true;
       setLocationLink.hidden = false;
     }
@@ -688,7 +911,7 @@ export function createBioregionMap(bioregionData, taxonBioregions, { proseContai
 
 export function createLocationPickerMap(
   bioregionData,
-  { tracker = locationTracker, onSelect = null, onOutsideClick = null } = {}
+  { tracker = locationTracker, getRadiusKm = null, onSelect = null, onOutsideClick = null } = {}
 ) {
   if (!bioregionData?.regions?.length || !bioregionData?.projection) return null;
 
@@ -704,15 +927,16 @@ export function createLocationPickerMap(
     class: 'bioregion-map-svg location-picker-svg',
     viewBox: `0 0 ${projection.width} ${projection.height}`,
     role: 'application',
-    'aria-label': 'Map of Victoria. Tap or click anywhere inside Victoria to set your location.'
+    'aria-label': 'Map of Victoria. Tap or click anywhere inside Victoria to set your location or area.'
   });
 
   const regionsLayer = createSvgElement('g', { class: 'bioregion-layer location-picker-layer' });
   const userLayer = createSvgElement('g', { class: 'bioregion-user-layer', hidden: 'true' });
 
+  const userRadius = createSvgElement('circle', { class: 'bioregion-radius-circle', hidden: 'true' });
   const userHalo = createSvgElement('circle', { class: 'bioregion-user-halo', r: '20' });
   const userDot = createSvgElement('circle', { class: 'bioregion-user-dot', r: '9' });
-  userLayer.append(userHalo, userDot);
+  userLayer.append(userRadius, userHalo, userDot);
 
   const regionPaths = new Map();
   for (const region of regions) {
@@ -730,7 +954,7 @@ export function createLocationPickerMap(
   stage.append(svg);
 
   let unsubscribe = null;
-  let selectedPath = null;
+  let selectedPaths = new Set();
 
   function renderLocation(loc) {
     if (!card.isConnected) {
@@ -742,46 +966,120 @@ export function createLocationPickerMap(
     }
 
     const pt = loc ? projectCoords(loc.lat, loc.lon, projection) : null;
-    const region = pt
+    const centerRegion = pt
       ? (loc?.bioregionCode && regions.find(r => r.code === loc.bioregionCode)) ||
         findRegionAtPoint(pt.x, pt.y, regions)
       : null;
 
-    const nextSelectedPath = pt && region ? regionPaths.get(region.code) || null : null;
-    if (selectedPath && selectedPath !== nextSelectedPath) {
-      selectedPath.classList.remove('is-selected');
-      selectedPath.removeAttribute('data-selected');
-    }
-    if (nextSelectedPath) {
-      nextSelectedPath.classList.add('is-selected');
-      nextSelectedPath.setAttribute('data-selected', 'true');
-      // Raise the selected region to the top of the layer so its highlight stroke isn't clipped by neighbors.
-      if (regionsLayer.lastChild !== nextSelectedPath) {
-        regionsLayer.append(nextSelectedPath);
+    const radiusKm = normalizeRadiusKm(loc?.radiusKm);
+    const radiusSvg = pt && centerRegion ? kmToSvgRadius(radiusKm, projection) : 0;
+
+    let selectedCodes = [];
+    if (pt && centerRegion) {
+      const storedCodes = getLocationBioregionCodes(loc).filter(code => regionPaths.has(code));
+      if (storedCodes.length) {
+        selectedCodes = storedCodes;
+      } else if (radiusSvg > 0) {
+        selectedCodes = findRegionsInCircle(pt.x, pt.y, radiusKm, bioregionData).map(r => r.code);
+      } else {
+        selectedCodes = [centerRegion.code];
       }
     }
-    selectedPath = nextSelectedPath;
 
-    if (pt && region) {
-      userHalo.setAttribute('cx', pt.x.toFixed(1));
-      userHalo.setAttribute('cy', pt.y.toFixed(1));
+    const nextSelectedPaths = new Set(
+      selectedCodes.map(code => regionPaths.get(code)).filter(Boolean)
+    );
+    for (const prevPath of selectedPaths) {
+      if (!nextSelectedPaths.has(prevPath)) {
+        prevPath.classList.remove('is-selected');
+        prevPath.removeAttribute('data-selected');
+      }
+    }
+    for (const path of nextSelectedPaths) {
+      path.classList.add('is-selected');
+      path.setAttribute('data-selected', 'true');
+      // Raise highlighted regions above adjacent silhouettes so borders draw cleanly.
+      regionsLayer.append(path);
+    }
+    selectedPaths = nextSelectedPaths;
+
+    if (pt && centerRegion) {
+      if (radiusSvg > 0) {
+        userRadius.setAttribute('cx', pt.x.toFixed(1));
+        userRadius.setAttribute('cy', pt.y.toFixed(1));
+        userRadius.setAttribute('r', radiusSvg.toFixed(1));
+        userRadius.removeAttribute('hidden');
+        userHalo.setAttribute('hidden', 'true');
+      } else {
+        userRadius.setAttribute('hidden', 'true');
+        userHalo.setAttribute('cx', pt.x.toFixed(1));
+        userHalo.setAttribute('cy', pt.y.toFixed(1));
+        userHalo.removeAttribute('hidden');
+      }
       userDot.setAttribute('cx', pt.x.toFixed(1));
       userDot.setAttribute('cy', pt.y.toFixed(1));
       userLayer.removeAttribute('hidden');
     } else {
       userLayer.setAttribute('hidden', 'true');
+      userRadius.setAttribute('hidden', 'true');
     }
   }
 
-  svg.addEventListener('click', event => {
-    const pt = clientToSvgPoint(svg, event.clientX, event.clientY, projection);
+  function selectAtClientPoint(clientX, clientY, { reportOutside = true } = {}) {
+    const pt = clientToSvgPoint(svg, clientX, clientY, projection);
     if (!pt) return;
-    const result = tracker.setManualPoint(pt.x, pt.y, bioregionData);
+    const radiusKm = typeof getRadiusKm === 'function' ? getRadiusKm() : undefined;
+    const result = tracker.setManualPoint(pt.x, pt.y, bioregionData, { radiusKm });
     if (result.ok) {
       onSelect?.(result.location);
-    } else if (result.reason === 'outside-victoria') {
+    } else if (reportOutside && result.reason === 'outside-victoria') {
       onOutsideClick?.();
     }
+  }
+
+  let dragState = null;
+  let suppressNextClick = false;
+
+  svg.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    dragState = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false
+    };
+  });
+
+  svg.addEventListener('pointermove', event => {
+    if (!dragState || event.pointerId !== dragState.pointerId) return;
+    if (!dragState.moved) {
+      const dx = event.clientX - dragState.startX;
+      const dy = event.clientY - dragState.startY;
+      if (dx * dx + dy * dy < 16) return;
+      dragState.moved = true;
+      svg.setPointerCapture?.(event.pointerId);
+    }
+    selectAtClientPoint(event.clientX, event.clientY, { reportOutside: false });
+  });
+
+  function finishDrag(event) {
+    if (!dragState || event.pointerId !== dragState.pointerId) return;
+    if (dragState.moved) {
+      suppressNextClick = true;
+      svg.releasePointerCapture?.(event.pointerId);
+    }
+    dragState = null;
+  }
+
+  svg.addEventListener('pointerup', finishDrag);
+  svg.addEventListener('pointercancel', finishDrag);
+
+  svg.addEventListener('click', event => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
+    selectAtClientPoint(event.clientX, event.clientY, { reportOutside: true });
   });
 
   card.append(stage);

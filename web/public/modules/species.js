@@ -56,8 +56,8 @@ function extractGenusWord(name) {
 }
 
 // Finds all SPECIES entries belonging to a genus (matched by exact genus word),
-// optionally filtered to a single bioregion code (keeping unmapped species with br === 0).
-export function findGenusSpecies(index, genusEntryOrName, { bioregionCode = null } = {}) {
+// optionally filtered to one or more bioregion codes (keeping unmapped species with br === 0).
+export function findGenusSpecies(index, genusEntryOrName, { bioregionCode = null, bioregionCodes = null } = {}) {
   if (!index || typeof index.values !== 'function') return [];
   const rawName =
     typeof genusEntryOrName === 'string'
@@ -69,9 +69,16 @@ export function findGenusSpecies(index, genusEntryOrName, { bioregionCode = null
   if (!genusWord) return [];
 
   let filterBit = 0;
-  if (bioregionCode && Array.isArray(index.bioregionCodes)) {
-    const idx = index.bioregionCodes.indexOf(String(bioregionCode));
-    if (idx >= 0) filterBit = 1 << idx;
+  const codes = Array.isArray(bioregionCodes)
+    ? bioregionCodes
+    : bioregionCode
+      ? [bioregionCode]
+      : [];
+  if (codes.length && Array.isArray(index.bioregionCodes)) {
+    for (const code of codes) {
+      const idx = index.bioregionCodes.indexOf(String(code));
+      if (idx >= 0) filterBit |= 1 << idx;
+    }
   }
 
   const matches = [];

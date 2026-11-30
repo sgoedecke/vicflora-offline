@@ -1748,8 +1748,18 @@ body.lightbox-open {
   pointer-events: none;
 }
 
-.bioregion-user-layer[hidden] {
+.bioregion-user-layer[hidden],
+.bioregion-user-halo[hidden],
+.bioregion-radius-circle[hidden] {
   display: none;
+}
+
+.bioregion-radius-circle {
+  fill: var(--map-user);
+  fill-opacity: 0.14;
+  stroke: var(--map-user);
+  stroke-width: 2.2;
+  stroke-dasharray: 6 4;
 }
 
 .bioregion-user-halo {
@@ -1975,7 +1985,37 @@ body.lightbox-open {
 .location-picker-region.is-selected {
   fill: var(--map-selected-fill);
   stroke: var(--map-selected-stroke);
-  stroke-width: 2;
+  stroke-width: 1.75;
+}
+
+.location-covered-regions {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.location-radius-control {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.2rem 0.1rem;
+}
+
+.location-radius-control .field-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.location-radius-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .location-region-field {

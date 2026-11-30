@@ -11,6 +11,11 @@ import {
   pointInRegion,
   findRegionAtPoint,
   findRegionInteriorPoint,
+  kmToSvgRadius,
+  circleIntersectsRegion,
+  findRegionsInCircle,
+  formatLocationAreaLabel,
+  formatLocationShortLabel,
   normalizeTaxonBioregions,
   LOCATION_STORAGE_KEY,
   LocationTracker
@@ -280,6 +285,78 @@ test('LocationTracker persists manual selections, never auto-prompts GPS, handle
   storage.setItem(LOCATION_STORAGE_KEY, '{bad json');
   const corruptTracker = new LocationTracker({ storage, navigatorObj: null, windowObj: null });
   assert.equal(corruptTracker.getLocation(), null);
+});
+
+test('circle area selection finds intersecting bioregions and persists radius + multi-bioregion set', () => {
+  const { projection } = bioregionsData;
+  const melbournePt = projectCoords(-37.8136, 144.9631, projection);
+  assert.ok(melbournePt);
+  assert.ok(kmToSvgRadius(100, projection) > 50);
+
+  // Pin only (0 km) covers just Gippsland Plain.
+  const pinRegions = findRegionsInCircle(melbournePt.x, melbournePt.y, 0, bioregionsData);
+  assert.deepEqual(
+    pinRegions.map(r => r.code),
+    ['GipP']
+  );
+
+  // 100 km radius around Melbourne covers Gippsland Plain plus neighbouring bioregions (e.g. VVP, HSF, CVU).
+  const areaRegions = findRegionsInCircle(melbournePt.x, melbournePt.y, 100, bioregionsData);
+  const areaCodes = areaRegions.map(r => r.code);
+  assert.equal(areaCodes[0], 'GipP', 'center bioregion should appear first');
+  assert.ok(areaCodes.length >= 4, `expected >= 4 bioregions within 100 km of Melbourne, got ${areaCodes.join(', ')}`);
+  assert.ok(areaCodes.includes('VVP'));
+  assert.ok(areaCodes.includes('HSF'));
+
+  // Synthetic polygon-with-hole check: circle strictly inside hole does not intersect, circle touching hole boundary does.
+  const outer = [0, 0, 100, 0, 100, 100, 0, 100];
+  const hole = [30, 30, 70, 30, 70, 70, 30, 70];
+  const holed = { code: 'H', name: 'Holed', polygons: [[outer, hole]] };
+  assert.equal(circleIntersectsRegion(50, 50, 10, holed), false);
+  assert.equal(circleIntersectsRegion(50, 50, 22, holed), true);
+
+  // LocationTracker area workflow: setManualPoint -> setRadiusKm -> persist -> reload -> setManualRegion resets radius to 0.
+  const storage = createMemoryStorage();
+  const tracker = new LocationTracker({ storage, navigatorObj: null, windowObj: null });
+  const pinRes = tracker.setManualPoint(melbournePt.x, melbournePt.y, bioregionsData);
+  assert.equal(pinRes.ok, true);
+  assert.equal(pinRes.location.radiusKm, 0);
+  assert.deepEqual(pinRes.location.bioregionCodes, ['GipP']);
+
+  const radiusRes = tracker.setRadiusKm(100, bioregionsData);
+  assert.equal(radiusRes.ok, true);
+  assert.equal(radiusRes.location.radiusKm, 100);
+  assert.deepEqual(radiusRes.location.bioregionCodes, areaCodes);
+  assert.match(formatLocationAreaLabel(radiusRes.location), /^100 km around Gippsland Plain \(\d+ bioregions\)$/);
+  assert.equal(formatLocationShortLabel(radiusRes.location), `Gippsland Plain +${areaCodes.length - 1}`);
+
+  // Reloading from localStorage preserves radiusKm and bioregionCodes.
+  const reloaded = new LocationTracker({ storage, navigatorObj: null, windowObj: null });
+  assert.equal(reloaded.getLocation()?.radiusKm, 100);
+  assert.deepEqual(reloaded.getLocation()?.bioregionCodes, areaCodes);
+
+  // Moving the pin preserves the active radiusKm.
+  const horshamPt = projectCoords(-36.7113, 142.1998, projection);
+  const movedRes = reloaded.setManualPoint(horshamPt.x, horshamPt.y, bioregionsData);
+  assert.equal(movedRes.ok, true);
+  assert.equal(movedRes.location.bioregionCode, 'Wim');
+  assert.equal(movedRes.location.radiusKm, 100);
+  assert.ok(movedRes.location.bioregionCodes.length > 1);
+
+  // Choosing a single bioregion from the dropdown resets radiusKm to 0.
+  const singleRes = reloaded.setManualRegion('WPro', bioregionsData);
+  assert.equal(singleRes.ok, true);
+  assert.equal(singleRes.location.radiusKm, 0);
+  assert.deepEqual(singleRes.location.bioregionCodes, ['WPro']);
+
+  // Legacy stored location without radiusKm/bioregionCodes upgrades cleanly.
+  storage.setItem(
+    LOCATION_STORAGE_KEY,
+    JSON.stringify({ version: 1, source: 'manual', lat: -37.8136, lon: 144.9631, bioregionCode: 'GipP', bioregionName: 'Gippsland Plain' })
+  );
+  const legacyTracker = new LocationTracker({ storage, navigatorObj: null, windowObj: null });
+  assert.equal(legacyTracker.getLocation()?.radiusKm, 0);
+  assert.deepEqual(legacyTracker.getLocation()?.bioregionCodes, ['GipP']);
 });
 
 test('generated offline manifest includes bioregions module and geometry bundle', async () => {

@@ -14,7 +14,12 @@ import {
   createBioregionMap,
   createLocationPickerMap,
   ensureBioregionsLoaded,
-  locationTracker
+  formatLocationAreaLabel,
+  formatLocationShortLabel,
+  getLocationBioregionCodes,
+  getLocationBioregionNames,
+  locationTracker,
+  normalizeRadiusKm
 } from './modules/bioregions.js';
 import { createHistoryTracker, parseRoute, formatRoute } from './modules/router.js';
 import { createSearchIndex, searchUnified } from './modules/search.js';
@@ -42,10 +47,12 @@ const locationElements = {
   banner: document.querySelector('#location-banner'),
   bannerName: document.querySelector('#location-banner-name'),
   summary: document.querySelector('#location-current-summary'),
+  coveredRegions: document.querySelector('#location-covered-regions'),
   gpsBtn: document.querySelector('#location-gps-btn'),
   clearBtn: document.querySelector('#location-clear-btn'),
   feedback: document.querySelector('#location-feedback'),
   mapHost: document.querySelector('#location-map-host'),
+  radiusSlider: document.querySelector('#location-radius-slider'),
   regionSelect: document.querySelector('#location-region-select')
 };
 
@@ -603,19 +610,21 @@ function formatTaxonCount(count) {
   return `${count.toLocaleString()} ${count === 1 ? 'taxon' : 'taxa'}`;
 }
 
-function getActiveBioregionIndex() {
-  const ctx = getActiveBioregionContext();
-  if (!ctx || !Array.isArray(taxonIndex?.bioregionCodes)) return -1;
-  return taxonIndex.bioregionCodes.indexOf(ctx.code);
+function getSingleActiveBioregionIndex(ctx = getActiveBioregionContext()) {
+  if (!ctx || ctx.codes.length !== 1 || !Array.isArray(taxonIndex?.bioregionCodes)) return -1;
+  return taxonIndex.bioregionCodes.indexOf(ctx.codes[0]);
 }
 
 function renderHomeQuickStart() {
-  const regionIdx = getActiveBioregionIndex();
+  const ctx = getActiveBioregionContext();
+  const isMultiRegionArea = Boolean(ctx && ctx.codes.length > 1);
+  const regionIdx = getSingleActiveBioregionIndex(ctx);
 
   if (homeElements.dichCount) {
     const rootTaxa = unifiedSearchIndex?.rootDichTaxa;
-    const dichCount =
-      rootTaxa && regionIdx >= 0 && Number.isFinite(rootTaxa.byRegion?.[regionIdx])
+    const dichCount = isMultiRegionArea
+      ? null
+      : rootTaxa && regionIdx >= 0 && Number.isFinite(rootTaxa.byRegion?.[regionIdx])
         ? rootTaxa.byRegion[regionIdx]
         : rootTaxa?.total;
     if (Number.isFinite(dichCount)) {
@@ -644,8 +653,9 @@ function renderHomeQuickStart() {
   }
   homeElements.multiList.innerHTML = multiKeyMetaList
     .map(entry => {
-      const count =
-        regionIdx >= 0 && Number.isFinite(entry.byRegion?.[regionIdx])
+      const count = isMultiRegionArea
+        ? null
+        : regionIdx >= 0 && Number.isFinite(entry.byRegion?.[regionIdx])
           ? entry.byRegion[regionIdx]
           : entry.entities;
       const countHtml = Number.isFinite(count)
@@ -736,10 +746,13 @@ function renderUnifiedSearch() {
   }
 
   const userLoc = locationTracker.getLocation();
-  const activeBioregionCode = userLoc && !searchIgnoreLocationFilter ? userLoc.bioregionCode : null;
+  const userAreaLabel = userLoc ? formatLocationAreaLabel(userLoc) : '';
+  const activeBioregionCodes =
+    userLoc && !searchIgnoreLocationFilter ? getLocationBioregionCodes(userLoc) : [];
+  const isLocationFiltered = activeBioregionCodes.length > 0;
   const activeRegionIdx =
-    activeBioregionCode && Array.isArray(taxonIndex?.bioregionCodes)
-      ? taxonIndex.bioregionCodes.indexOf(activeBioregionCode)
+    activeBioregionCodes.length === 1 && Array.isArray(taxonIndex?.bioregionCodes)
+      ? taxonIndex.bioregionCodes.indexOf(activeBioregionCodes[0])
       : -1;
 
   const {
@@ -754,7 +767,7 @@ function renderUnifiedSearch() {
     dichLimit: 12,
     taxonLimit: 30,
     glossaryLimit: 10,
-    bioregionCode: activeBioregionCode
+    bioregionCodes: activeBioregionCodes
   });
 
   const groups = [];
@@ -765,12 +778,12 @@ function renderUnifiedSearch() {
         <path d="M10 2a5.5 5.5 0 0 0-5.5 5.5c0 4.05 5.5 10.5 5.5 10.5s5.5-6.45 5.5-10.5A5.5 5.5 0 0 0 10 2Zm0 7.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z" fill="currentColor" />
       </svg>
     `;
-    if (activeBioregionCode) {
+    if (isLocationFiltered) {
       groups.push(`
         <div class="location-banner search-location-banner" role="region" aria-label="Search location filter">
           <div class="location-banner-info">
             ${pinIcon}
-            <span>Filtering to <strong>${escapeHtml(userLoc.bioregionName)}</strong></span>
+            <span>Filtering to <strong>${escapeHtml(userAreaLabel)}</strong></span>
           </div>
           <div class="location-banner-actions">
             <a href="#/location" class="location-banner-change">Change</a>
@@ -786,7 +799,7 @@ function renderUnifiedSearch() {
             <span>Showing all Victoria</span>
           </div>
           <div class="location-banner-actions">
-            <button type="button" class="secondary location-banner-clear" data-search-location-toggle="region">Filter to ${escapeHtml(userLoc.bioregionName)}</button>
+            <button type="button" class="secondary location-banner-clear" data-search-location-toggle="region">Filter to ${escapeHtml(userAreaLabel)}</button>
           </div>
         </div>
       `);
@@ -814,12 +827,14 @@ function renderUnifiedSearch() {
   }
 
   if (dichotomousKeys.length) {
+    const isMultiRegionSearch = activeBioregionCodes.length > 1;
     const items = dichotomousKeys
       .map(entry => {
         const showScope =
           entry.scope && entry.scope.toLowerCase() !== (entry.title || '').toLowerCase();
-        const count =
-          activeRegionIdx >= 0 && Number.isFinite(entry.byRegion?.[activeRegionIdx])
+        const count = isMultiRegionSearch
+          ? null
+          : activeRegionIdx >= 0 && Number.isFinite(entry.byRegion?.[activeRegionIdx])
             ? entry.byRegion[activeRegionIdx]
             : entry.taxa;
         const badgeHtml = Number.isFinite(count)
@@ -866,18 +881,18 @@ function renderUnifiedSearch() {
       .join('');
 
     groups.push(renderSearchGroup(`Taxa & Species (${taxa.length})`, items));
-  } else if (userLoc && activeBioregionCode && (filteredOutTaxa > 0 || (filteredOutDichKeys > 0 && !dichotomousKeys.length))) {
+  } else if (userLoc && isLocationFiltered && (filteredOutTaxa > 0 || (filteredOutDichKeys > 0 && !dichotomousKeys.length))) {
     let headerLabel;
     let emptyMessage;
     if (filteredOutTaxa > 0 && filteredOutDichKeys > 0 && !dichotomousKeys.length) {
       headerLabel = 'Keys & Taxa (0)';
-      emptyMessage = `No keys or taxa in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutDichKeys} ${filteredOutDichKeys === 1 ? 'key' : 'keys'}, ${filteredOutTaxa} ${filteredOutTaxa === 1 ? 'taxon' : 'taxa'} in Victoria).`;
+      emptyMessage = `No keys or taxa in ${escapeHtml(userAreaLabel)} matching “${escapeHtml(trimmed)}” (${filteredOutDichKeys} ${filteredOutDichKeys === 1 ? 'key' : 'keys'}, ${filteredOutTaxa} ${filteredOutTaxa === 1 ? 'taxon' : 'taxa'} in Victoria).`;
     } else if (filteredOutTaxa > 0) {
       headerLabel = 'Taxa & Species (0)';
-      emptyMessage = `No taxa in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutTaxa} in Victoria).`;
+      emptyMessage = `No taxa in ${escapeHtml(userAreaLabel)} matching “${escapeHtml(trimmed)}” (${filteredOutTaxa} in Victoria).`;
     } else {
       headerLabel = 'Dichotomous Keys (0)';
-      emptyMessage = `No dichotomous keys in ${escapeHtml(userLoc.bioregionName)} matching “${escapeHtml(trimmed)}” (${filteredOutDichKeys} in Victoria).`;
+      emptyMessage = `No dichotomous keys in ${escapeHtml(userAreaLabel)} matching “${escapeHtml(trimmed)}” (${filteredOutDichKeys} in Victoria).`;
     }
     const emptyTaxaNote = `
       <div class="search-group">
@@ -2348,7 +2363,7 @@ function buildGenusSpeciesHtml(entry) {
 
   const ctx = getActiveBioregionContext();
   const visibleSpecies = ctx
-    ? findGenusSpecies(taxonIndex, entry, { bioregionCode: ctx.code })
+    ? findGenusSpecies(taxonIndex, entry, { bioregionCodes: ctx.codes })
     : allSpecies;
 
   const heading = ctx
@@ -3111,16 +3126,30 @@ function initPhotos() {
 let locationBioregionData = null;
 let locationControlsBound = false;
 let locationGpsBusy = false;
+let pendingLocationRadiusKm = normalizeRadiusKm(locationTracker.getLocation()?.radiusKm || 0);
 
 function getActiveBioregionContext() {
   const loc = locationTracker.getLocation();
-  if (!loc?.bioregionCode || !Array.isArray(taxonIndex?.bioregionCodes)) return null;
-  const idx = taxonIndex.bioregionCodes.indexOf(loc.bioregionCode);
-  if (idx < 0) return null;
+  const codes = getLocationBioregionCodes(loc);
+  if (!codes.length || !Array.isArray(taxonIndex?.bioregionCodes)) return null;
+  let mask = 0;
+  const validCodes = [];
+  for (const code of codes) {
+    const idx = taxonIndex.bioregionCodes.indexOf(code);
+    if (idx >= 0) {
+      mask |= 1 << idx;
+      validCodes.push(code);
+    }
+  }
+  if (!mask) return null;
   return {
     code: loc.bioregionCode,
-    name: loc.bioregionName || loc.bioregionCode,
-    bit: 1 << idx
+    codes: validCodes,
+    names: getLocationBioregionNames(loc),
+    name: formatLocationAreaLabel(loc),
+    radiusKm: normalizeRadiusKm(loc.radiusKm),
+    bit: mask,
+    filterKey: validCodes.slice().sort().join(',')
   };
 }
 
@@ -3148,7 +3177,7 @@ function syncDichNavigatorLocationFilter(nav) {
     nav.setTaxonFilter(null, null);
     return;
   }
-  nav.setTaxonFilter(taxonId => isTaxonAllowedInBioregion(taxonId, ctx), ctx.code);
+  nav.setTaxonFilter(taxonId => isTaxonAllowedInBioregion(taxonId, ctx), ctx.filterKey);
 }
 
 function setLocationFeedback(message, { isError = false } = {}) {
@@ -3171,7 +3200,7 @@ function updateLocationBanner(loc, activeView = currentRoute.view) {
   if (!banner || !nameEl) return;
   const visible = Boolean(loc && activeView !== 'location');
   if (visible) {
-    nameEl.textContent = loc.bioregionName;
+    nameEl.textContent = formatLocationAreaLabel(loc);
     banner.hidden = false;
   } else {
     banner.hidden = true;
@@ -3184,11 +3213,13 @@ function updateLocationHeader(loc) {
   const label = locationElements.headerLabel;
   if (!link || !label) return;
   if (loc) {
-    label.textContent = loc.bioregionName;
+    const shortLabel = formatLocationShortLabel(loc);
+    const fullLabel = formatLocationAreaLabel(loc);
+    label.textContent = shortLabel;
     link.classList.add('is-set');
     const sourceLabel = loc.source === 'gps' ? 'device GPS' : 'map selection';
-    link.title = `Your location: ${loc.bioregionName} (${loc.bioregionCode}, via ${sourceLabel}) — click to change`;
-    link.setAttribute('aria-label', `Location: ${loc.bioregionName}. Change location`);
+    link.title = `Your location: ${fullLabel} (via ${sourceLabel}) — click to change`;
+    link.setAttribute('aria-label', `Location: ${fullLabel}. Change location`);
   } else {
     label.textContent = 'Set location';
     link.classList.remove('is-set');
@@ -3197,15 +3228,43 @@ function updateLocationHeader(loc) {
   }
 }
 
+function renderLocationRadiusControl(radiusKm) {
+  const km = normalizeRadiusKm(radiusKm);
+  if (locationElements.radiusSlider) {
+    locationElements.radiusSlider.value = String(km);
+  }
+}
+
 function renderLocationStatus(loc) {
+  const codes = getLocationBioregionCodes(loc);
+  const names = getLocationBioregionNames(loc);
+  const radiusKm = loc ? normalizeRadiusKm(loc.radiusKm) : pendingLocationRadiusKm;
+
   if (locationElements.summary) {
     if (loc) {
-      locationElements.summary.innerHTML =
-        `Location set to <strong>${escapeHtml(loc.bioregionName)}</strong> <span class="location-code">(${escapeHtml(loc.bioregionCode)})</span>`;
+      if (codes.length > 1) {
+        locationElements.summary.innerHTML =
+          `Location set to <strong>${escapeHtml(loc.bioregionName)}</strong> <span class="location-code">(+${codes.length - 1} ${codes.length - 1 === 1 ? 'bioregion' : 'bioregions'})</span>`;
+      } else {
+        locationElements.summary.innerHTML =
+          `Location set to <strong>${escapeHtml(loc.bioregionName)}</strong> <span class="location-code">(${escapeHtml(loc.bioregionCode)})</span>`;
+      }
     } else {
       locationElements.summary.textContent = 'No location set.';
     }
   }
+
+  if (locationElements.coveredRegions) {
+    if (loc && names.length > 1) {
+      locationElements.coveredRegions.textContent = `Bioregions: ${names.join(', ')}`;
+      locationElements.coveredRegions.hidden = false;
+    } else {
+      locationElements.coveredRegions.textContent = '';
+      locationElements.coveredRegions.hidden = true;
+    }
+  }
+
+  renderLocationRadiusControl(radiusKm);
 
   if (locationElements.clearBtn) {
     locationElements.clearBtn.hidden = !loc;
@@ -3226,16 +3285,19 @@ function renderLocationStatus(loc) {
   }
 
   if (locationElements.regionSelect && !locationElements.regionSelect.disabled) {
-    locationElements.regionSelect.value = loc?.bioregionCode || '';
+    locationElements.regionSelect.value = loc && codes.length === 1 ? loc.bioregionCode : '';
   }
 }
 
 function populateLocationRegionSelect(bioregionData) {
   const select = locationElements.regionSelect;
   if (!select || !bioregionData?.regions?.length) return;
+  const currentLoc = locationTracker.getLocation();
+  const currentCodes = getLocationBioregionCodes(currentLoc);
+  const selectedVal = currentLoc && currentCodes.length === 1 ? currentLoc.bioregionCode : '';
   if (select.dataset.populated === 'true') {
     select.disabled = false;
-    select.value = locationTracker.getLocation()?.bioregionCode || '';
+    select.value = selectedVal;
     return;
   }
   const sorted = [...bioregionData.regions].sort((a, b) => a.name.localeCompare(b.name));
@@ -3252,7 +3314,7 @@ function populateLocationRegionSelect(bioregionData) {
   }
   select.dataset.populated = 'true';
   select.disabled = false;
-  select.value = locationTracker.getLocation()?.bioregionCode || '';
+  select.value = selectedVal;
 }
 
 async function renderLocationRoute(seq) {
@@ -3284,6 +3346,7 @@ async function renderLocationRoute(seq) {
   if (locationElements.mapHost && !locationElements.mapHost.querySelector('.location-picker-card')) {
     const picker = createLocationPickerMap(data, {
       tracker: locationTracker,
+      getRadiusKm: () => pendingLocationRadiusKm,
       onSelect: () => {
         setLocationFeedback('');
       },
@@ -3298,16 +3361,36 @@ async function renderLocationRoute(seq) {
   renderLocationStatus(locationTracker.getLocation());
 }
 
+function applyLocationRadiusChange(nextKm) {
+  pendingLocationRadiusKm = normalizeRadiusKm(nextKm);
+  const currentLoc = locationTracker.getLocation();
+  if (currentLoc && locationBioregionData) {
+    const result = locationTracker.setRadiusKm(pendingLocationRadiusKm, locationBioregionData);
+    if (result.ok) {
+      setLocationFeedback('');
+      return;
+    }
+  }
+  renderLocationRadiusControl(pendingLocationRadiusKm);
+  if (!currentLoc && pendingLocationRadiusKm > 0) {
+    setLocationFeedback('Tap the map to place your area.');
+  } else {
+    setLocationFeedback('');
+  }
+}
+
 function initLocation() {
   if (locationControlsBound) return;
   locationControlsBound = true;
 
   const initial = locationTracker.getLocation();
+  pendingLocationRadiusKm = normalizeRadiusKm(initial?.radiusKm || 0);
   updateLocationHeader(initial);
   updateLocationBanner(initial);
   renderLocationStatus(initial);
 
   locationTracker.subscribe(loc => {
+    pendingLocationRadiusKm = loc ? normalizeRadiusKm(loc.radiusKm) : 0;
     searchIgnoreLocationFilter = false;
     updateLocationHeader(loc);
     updateLocationBanner(loc);
@@ -3328,6 +3411,10 @@ function initLocation() {
         renderDichotomousRoute(currentRoute, ++routeRenderSeq);
       }
     }
+  });
+
+  locationElements.radiusSlider?.addEventListener('input', event => {
+    applyLocationRadiusChange(event.target.value);
   });
 
   document.addEventListener('click', event => {
@@ -3352,7 +3439,9 @@ function initLocation() {
       }
     }
 
-    const result = await locationTracker.requestGpsLocation(data);
+    const result = await locationTracker.requestGpsLocation(data, {
+      radiusKm: pendingLocationRadiusKm
+    });
     locationGpsBusy = false;
     renderLocationStatus(locationTracker.getLocation());
 

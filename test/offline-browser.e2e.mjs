@@ -656,7 +656,47 @@ async function run() {
     assert.equal(locAfterMapTap.isTopInLayer, true);
     assert.notEqual(locAfterMapTap.selectedFill, locAfterMapTap.unselectedFill);
 
-    // Select a different bioregion via the dropdown (also validates interior-point dot plotting & highlight update).
+    // Expand radius via slider -> draws radius circle, highlights multiple intersecting bioregions, and does not shift the map.
+    const mapTopBeforeRadius = await cdp.eval(
+      `document.querySelector('#location-map-host .location-picker-card').getBoundingClientRect().top`
+    );
+    await cdp.eval(`(() => {
+      const slider = document.getElementById('location-radius-slider');
+      slider.value = '100';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const areaAfterRadius = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const selected = Array.from(document.querySelectorAll('#location-map-host path.location-picker-region.is-selected'));
+          const circle = document.querySelector('#location-map-host .bioregion-radius-circle');
+          const summary = document.getElementById('location-current-summary')?.textContent?.trim() || '';
+          const covered = document.getElementById('location-covered-regions');
+          const mapTop = document.querySelector('#location-map-host .location-picker-card')?.getBoundingClientRect().top;
+          const label = document.getElementById('location-link-label')?.textContent?.trim() || '';
+          const stored = localStorage.getItem('vicflora-user-location');
+          if (!stored || selected.length < 2 || !circle || circle.hasAttribute('hidden')) return null;
+          return {
+            selectedCodes: selected.map(el => el.dataset.code),
+            circleR: Number(circle.getAttribute('r')),
+            summary,
+            coveredVisible: covered ? !covered.hidden : false,
+            mapTop,
+            label,
+            stored: JSON.parse(stored)
+          };
+        })()`),
+      { timeoutMs: 5000, label: '100 km radius highlighted multiple bioregions and rendered circle' }
+    );
+    assert.equal(areaAfterRadius.stored.radiusKm, 100);
+    assert.ok(areaAfterRadius.selectedCodes.length >= 2);
+    assert.ok(areaAfterRadius.circleR > 50);
+    assert.match(areaAfterRadius.summary, /^Location set to Wimmera \(\+\d+ bioregions?\)$/);
+    assert.equal(areaAfterRadius.coveredVisible, true);
+    assert.equal(areaAfterRadius.mapTop, mapTopBeforeRadius, 'Changing radius must not reflow or shift the map');
+    assert.match(areaAfterRadius.label, /^Wimmera \+\d+$/);
+
+    // Select a different bioregion via the dropdown (resets radius to 0 and validates interior-point dot plotting & highlight update).
     await cdp.eval(`(() => {
       const sel = document.getElementById('location-region-select');
       sel.value = 'GipP';
