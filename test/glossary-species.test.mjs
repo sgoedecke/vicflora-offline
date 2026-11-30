@@ -10,6 +10,7 @@ import {
   findSoleInfraspecificProfile,
   hasOwnDescription,
   loadSpeciesIndex,
+  resolveTaxonClassification,
   searchTaxa,
   taxonUrlFromId
 } from '../web/public/modules/species.js';
@@ -21,6 +22,7 @@ const {
   normalizeMultiKeyTitle,
   stripInaccessibleFigureRefs
 } = require('../scripts/build-web-data.js');
+const { summarizeClassification } = require('../scripts/fetch-descriptions.js');
 
 const glossary = new Glossary([
   { name: 'lobe', definition: '<p>a part of an organ.</p>', related: [] },
@@ -410,4 +412,109 @@ test('app version badge is derived dynamically from the generated SW manifest', 
   assert.match(sw, /vicflora-shell-\$\{MANIFEST\.shellHash\}/);
   assert.ok(/^[a-f0-9]{12}$/.test(manifest.shellHash));
   assert.ok(swManifestSrc.includes(manifest.shellHash));
+});
+
+test('summarizeClassification extracts kingdom through family and ignores lower ranks', () => {
+  assert.equal(summarizeClassification(null), null);
+  assert.equal(summarizeClassification([]), null);
+  assert.deepEqual(
+    summarizeClassification([
+      { id: 'k1', taxonRank: 'KINGDOM', taxonName: { fullName: 'Plantae' } },
+      { id: 'p1', taxonRank: 'PHYLUM', taxonName: { fullName: 'Tracheophyta' } },
+      { id: 'c1', taxonRank: 'CLASS', taxonName: { fullName: 'Magnoliopsida' } },
+      { id: 'o1', taxonRank: 'ORDER', taxonName: { fullName: 'Ranunculales' } },
+      { id: 'f1', taxonRank: 'FAMILY', taxonName: { fullName: 'Ranunculaceae' } },
+      { id: 'g1', taxonRank: 'GENUS', taxonName: { fullName: 'Ranunculus' } }
+    ]),
+    {
+      kingdom: { name: 'Plantae', id: 'k1' },
+      phylum: { name: 'Tracheophyta', id: 'p1' },
+      class: { name: 'Magnoliopsida', id: 'c1' },
+      order: { name: 'Ranunculales', id: 'o1' },
+      family: { name: 'Ranunculaceae', id: 'f1' }
+    }
+  );
+});
+
+test('buildSpeciesIndexAndDescriptions deduplicates classifications, strips unbundled ids, and inherits for synonyms', () => {
+  const familyId = '11111111-1111-1111-1111-111111111111';
+  const genusId = '22222222-2222-2222-2222-222222222222';
+  const speciesId = '33333333-3333-3333-3333-333333333333';
+  const synonymId = '44444444-4444-4444-4444-444444444444';
+  const unbundledOrderId = '99999999-9999-9999-9999-999999999999';
+
+  const rawClassifications = [
+    {
+      kingdom: { name: 'Plantae', id: '00000000-0000-0000-0000-000000000001' },
+      phylum: { name: 'Tracheophyta' },
+      class: { name: 'Magnoliopsida' },
+      order: { name: 'Ranunculales', id: unbundledOrderId },
+      family: { name: 'Ranunculaceae', id: familyId }
+    }
+  ];
+  const rawDescriptions = {
+    [familyId]: { name: 'Ranunculaceae', rank: 'FAMILY' },
+    [genusId]: { name: 'Ranunculus', rank: 'GENUS', cls: 0 },
+    [speciesId]: { name: 'Ranunculus acris', rank: 'SPECIES', cls: 0, html: '<div class="notes"><p>Note.</p></div>' },
+    [synonymId]: { name: 'Ranunculus acris var. old', rank: 'VARIETY', cls: null }
+  };
+
+  const { descriptions, classifications } = buildSpeciesIndexAndDescriptions(
+    {},
+    {},
+    rawDescriptions,
+    [],
+    rawClassifications
+  );
+
+  assert.equal(classifications.length, 1);
+  assert.equal(descriptions[genusId].cls, 0);
+  assert.equal(descriptions[speciesId].cls, 0);
+  assert.equal(descriptions[synonymId].cls, 0, 'synonym inherits classification from parent/genus');
+
+  const resolved = resolveTaxonClassification(descriptions[speciesId], classifications);
+  assert.deepEqual(resolved, [
+    { key: 'kingdom', label: 'Kingdom', name: 'Plantae', id: null },
+    { key: 'phylum', label: 'Phylum', name: 'Tracheophyta', id: null },
+    { key: 'class', label: 'Class', name: 'Magnoliopsida', id: null },
+    { key: 'order', label: 'Order', name: 'Ranunculales', id: null },
+    { key: 'family', label: 'Family', name: 'Ranunculaceae', id: familyId }
+  ]);
+});
+
+test('bundled descriptions.json includes higher classification for species and families', () => {
+  const bundle = JSON.parse(
+    fs.readFileSync(new URL('../web/public/data/descriptions.json', import.meta.url), 'utf8')
+  );
+  assert.ok(Array.isArray(bundle.classifications) && bundle.classifications.length > 200);
+
+  const ranunculus = resolveTaxonClassification(
+    bundle.taxa['420da6df-cb4f-4750-b72a-ff49dbe222da'],
+    bundle.classifications
+  );
+  assert.deepEqual(
+    ranunculus.map(r => [r.key, r.name]),
+    [
+      ['kingdom', 'Plantae'],
+      ['phylum', 'Tracheophyta'],
+      ['class', 'Magnoliopsida'],
+      ['order', 'Ranunculales'],
+      ['family', 'Ranunculaceae']
+    ]
+  );
+  assert.ok(ranunculus.find(r => r.key === 'family')?.id, 'bundled family should include linkable taxon id');
+
+  const acrobolbaceae = resolveTaxonClassification(
+    bundle.taxa['8f3a2e8a-dca3-4d4c-a3d0-5079a531e257'],
+    bundle.classifications
+  );
+  assert.deepEqual(
+    acrobolbaceae.map(r => [r.key, r.name]),
+    [
+      ['kingdom', 'Plantae'],
+      ['phylum', 'Marchantiophyta'],
+      ['class', 'Jungermanniopsida'],
+      ['order', 'Jungermanniales']
+    ]
+  );
 });

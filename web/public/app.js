@@ -5,6 +5,7 @@ import {
   findInfraspecificTaxa,
   findSoleInfraspecificProfile,
   loadSpeciesIndex,
+  resolveTaxonClassification,
   taxonUrlFromId
 } from './modules/species.js';
 import { Glossary } from './modules/glossary.js';
@@ -154,6 +155,7 @@ let multiState = {
 };
 
 let descriptions = {};
+let classifications = [];
 let taxonIndex = new Map();
 let currentSpeciesId = null;
 let glossary = null;
@@ -449,6 +451,7 @@ function ensureMultiLoaded({ retryIfInFlight = false } = {}) {
 const descriptionsLoader = createRetryableLoader(async () => {
   const bundle = await dataStore.readJson('descriptions');
   descriptions = bundle.taxa || {};
+  classifications = Array.isArray(bundle.classifications) ? bundle.classifications : [];
 });
 
 function ensureDescriptionsLoaded({ retryIfInFlight = false } = {}) {
@@ -2235,13 +2238,19 @@ async function attachTaxonPhoto(container, token, { allowRemote = true, forceRem
   if (existing) {
     existing.replaceWith(gallery);
   } else {
-    // Only replace the "No description bundled" placeholder when an actual image is rendered.
+    // Only remove the "No description bundled" placeholder when an actual image is rendered.
     const hasRenderedImage = sources.some(s => s.src && !s.deferred);
-    const placeholderOnly =
-      hasRenderedImage &&
-      container.children.length === 1 &&
-      container.firstElementChild?.classList.contains('muted');
-    if (placeholderOnly) container.innerHTML = '';
+    if (hasRenderedImage) {
+      const noDescNote = container.querySelector(':scope > p.no-description-note');
+      if (noDescNote) {
+        noDescNote.remove();
+      } else if (
+        container.children.length === 1 &&
+        container.firstElementChild?.classList.contains('muted')
+      ) {
+        container.innerHTML = '';
+      }
+    }
     const vernEl = container.querySelector('.vernacular');
     if (vernEl) vernEl.after(gallery);
     else container.prepend(gallery);
@@ -2265,22 +2274,46 @@ async function attachBioregionMap(container, taxonBioregions, token) {
     distEl.classList.add('has-bioregion-map');
     distEl.replaceChildren(mapCard);
   } else {
-    const placeholderOnly =
+    const noDescNote = container.querySelector(':scope > p.no-description-note');
+    if (noDescNote) {
+      noDescNote.remove();
+    } else if (
       container.children.length === 1 &&
-      container.firstElementChild?.classList.contains('muted');
-    if (placeholderOnly) container.innerHTML = '';
+      container.firstElementChild?.classList.contains('muted')
+    ) {
+      container.innerHTML = '';
+    }
 
     const section = document.createElement('div');
     section.className = 'distribution-habitat has-bioregion-map';
     section.append(mapCard);
 
-    const infraEl = container.querySelector('.infraspecific-taxa');
-    if (infraEl) infraEl.before(section);
+    const anchorEl = container.querySelector('.notes, .species-notes, .classification, .infraspecific-taxa');
+    if (anchorEl) anchorEl.before(section);
     else container.append(section);
   }
 }
 
-async function fillDescription(container, taxonId) {
+function createClassificationSection(items, currentTaxonId) {
+  if (!Array.isArray(items) || !items.length) return null;
+  const section = document.createElement('div');
+  section.className = 'classification';
+  const list = document.createElement('dl');
+  list.className = 'classification-list';
+  list.innerHTML = items
+    .map(item => {
+      const valueHtml =
+        item.id && item.id !== currentTaxonId && taxonIndex.has(item.id)
+          ? `<a class="link" href="${escapeHtml(formatRoute({ view: 'taxon', taxonId: item.id }))}">${escapeHtml(item.name)}</a>`
+          : escapeHtml(item.name);
+      return `<dt>${escapeHtml(item.label)}</dt><dd>${valueHtml}</dd>`;
+    })
+    .join('');
+  section.append(list);
+  return section;
+}
+
+async function fillDescription(container, taxonId, { showClassification = false } = {}) {
   if (!container || !taxonId) return;
   const token = String(++descriptionRenderSeq);
   container.dataset.renderToken = token;
@@ -2296,6 +2329,13 @@ async function fillDescription(container, taxonId) {
   const displayName = soleChild
     ? soleChild.entry.name
     : (entry?.name || 'Species photo');
+  const classificationItems = showClassification
+    ? resolveTaxonClassification(taxon, classifications)
+    : [];
+  const resolvedClassification =
+    classificationItems.length || !showClassification || !soleChild
+      ? classificationItems
+      : resolveTaxonClassification(soleChild.taxon, classifications);
 
   container.dataset.photoPrimaryId = primaryPhotoId;
   container.dataset.photoFallbackId = fallbackPhotoId;
@@ -2320,6 +2360,8 @@ async function fillDescription(container, taxonId) {
       }
     }
     annotateGlossary(container);
+    const classificationEl = createClassificationSection(resolvedClassification, taxonId);
+    if (classificationEl) container.append(classificationEl);
     attachBioregionMap(container, soleChild.taxon.bioregions || taxon?.bioregions || null, token);
     attachTaxonPhoto(container, token);
     return;
@@ -2342,6 +2384,8 @@ async function fillDescription(container, taxonId) {
       }
     }
     annotateGlossary(container);
+    const classificationEl = createClassificationSection(resolvedClassification, taxonId);
+    if (classificationEl) container.append(classificationEl);
     if (children.length) {
       const section = document.createElement('div');
       section.className = 'infraspecific-taxa';
@@ -2357,7 +2401,9 @@ async function fillDescription(container, taxonId) {
       container.appendChild(section);
     }
   } else {
-    container.innerHTML = '<p class="muted">No description bundled for this taxon.</p>';
+    container.innerHTML = '<p class="muted no-description-note">No description bundled for this taxon.</p>';
+    const classificationEl = createClassificationSection(resolvedClassification, taxonId);
+    if (classificationEl) container.append(classificationEl);
   }
 
   attachBioregionMap(container, taxon?.bioregions || null, token);
@@ -2490,7 +2536,7 @@ async function renderTaxonRoute(route, seq) {
     <p><a href="${escapeHtml(taxonUrlFromId(taxonId))}" target="_blank" rel="noopener">Open VicFlora entry</a></p>
     ${genusSpecies}
   `;
-  fillDescription(detail.querySelector('.taxon-description'), taxonId);
+  fillDescription(detail.querySelector('.taxon-description'), taxonId, { showClassification: true });
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 

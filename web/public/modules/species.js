@@ -92,6 +92,35 @@ export function findGenusSpecies(index, genusEntryOrName, { bioregionCode = null
   return matches;
 }
 
+export const CLASSIFICATION_RANKS = [
+  { key: 'kingdom', label: 'Kingdom' },
+  { key: 'phylum', label: 'Phylum' },
+  { key: 'class', label: 'Class' },
+  { key: 'order', label: 'Order' },
+  { key: 'family', label: 'Family' }
+];
+
+export function resolveTaxonClassification(taxon, classifications = []) {
+  if (!taxon) return [];
+  const raw =
+    taxon.classification ||
+    (Number.isInteger(taxon.cls) && Array.isArray(classifications) ? classifications[taxon.cls] : null);
+  if (!raw || typeof raw !== 'object') return [];
+  const items = [];
+  for (const { key, label } of CLASSIFICATION_RANKS) {
+    const value = raw[key];
+    if (!value) continue;
+    if (typeof value === 'string') {
+      const name = value.trim();
+      if (name) items.push({ key, label, name, id: null });
+    } else if (typeof value === 'object' && typeof value.name === 'string') {
+      const name = value.name.trim();
+      if (name) items.push({ key, label, name, id: value.id || null });
+    }
+  }
+  return items;
+}
+
 export function hasOwnDescription(taxon) {
   return Boolean(taxon?.html && /class="description"/.test(taxon.html));
 }

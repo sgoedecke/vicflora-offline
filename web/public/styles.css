@@ -100,9 +100,14 @@ header h1 {
 }
 
 .header-subtitle {
+  display: none;
   margin: 0.25rem 0 0;
   font-size: 0.9rem;
   color: var(--muted);
+}
+
+body.is-home:not(.is-searching) .header-subtitle {
+  display: block;
 }
 
 .header-subtitle a {
@@ -426,10 +431,6 @@ body.is-searching .search-band {
   background: var(--card-bg);
   border-bottom: 1px solid var(--border);
   padding: 0.4rem 1.5rem 0.75rem;
-}
-
-body.is-searching .header-subtitle {
-  display: none;
 }
 
 body.is-searching main {
@@ -1670,6 +1671,32 @@ body.lightbox-open {
 
 .taxon-description .species-notes::before {
   content: 'Species notes';
+}
+
+.taxon-description .classification::before {
+  content: 'Classification';
+}
+
+.classification-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 1rem;
+  row-gap: 0.25rem;
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.classification-list dt {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.classification-list dd {
+  margin: 0;
+}
+
+.classification-list a.link {
+  color: var(--accent);
 }
 
 .taxon-description .infraspecific-taxa::before {

@@ -319,11 +319,41 @@ function hasOwnDescriptionHtml(html) {
   return Boolean(html && /class="description"/.test(html));
 }
 
+const CLASSIFICATION_KEYS = ['kingdom', 'phylum', 'class', 'order', 'family'];
+const GENUS_INHERIT_RANKS = new Set(['SPECIES', 'SUBSPECIES', 'VARIETY', 'FORM', 'SECTION', 'CULTIVAR']);
+
+function normalizeClassificationEntry(raw, validTaxonIds) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  for (const key of CLASSIFICATION_KEYS) {
+    const value = raw[key];
+    if (!value) continue;
+    if (typeof value === 'string') {
+      const name = value.trim();
+      if (name) out[key] = { name };
+    } else if (typeof value === 'object' && typeof value.name === 'string') {
+      const name = value.name.trim();
+      if (!name) continue;
+      const id = value.id && validTaxonIds?.has(value.id) ? value.id : null;
+      out[key] = id ? { name, id } : { name };
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function classificationSignature(entry) {
+  return CLASSIFICATION_KEYS.map(key => {
+    const item = entry?.[key];
+    return item ? `${item.name}|${item.id || ''}` : '';
+  }).join('\x1f');
+}
+
 function buildSpeciesIndexAndDescriptions(
   dichotomousKeys,
   multiKeys,
   rawDescriptionsTaxa,
-  bioregionCodes = []
+  bioregionCodes = [],
+  rawClassifications = []
 ) {
   const records = new Map();
   const codeToBit = new Map(bioregionCodes.map((code, idx) => [code, 1 << idx]));
@@ -374,6 +404,7 @@ function buildSpeciesIndexAndDescriptions(
   }
 
   const slimDescriptions = {};
+  const rawClassificationById = new Map();
   for (const [id, taxon] of Object.entries(rawDescriptionsTaxa || {})) {
     const cleanHtml = taxon?.html ? stripInaccessibleFigureRefs(taxon.html) : null;
     let entry = null;
@@ -407,6 +438,13 @@ function buildSpeciesIndexAndDescriptions(
         }
       }
       entry.br |= mask;
+    }
+
+    const rawCls =
+      taxon?.classification ||
+      (Number.isInteger(taxon?.cls) ? rawClassifications[taxon.cls] : null);
+    if (rawCls && typeof rawCls === 'object') {
+      rawClassificationById.set(id, rawCls);
     }
 
     const descOut = {};
@@ -593,6 +631,60 @@ function buildSpeciesIndexAndDescriptions(
     }
   }
 
+  // Normalize and deduplicate higher classifications (kingdom..family).
+  // Taxa lacking a direct VicFlora classification (e.g. synonyms) fall back to
+  // their parent species or matching genus when below genus rank.
+  const genusClassificationByWord = new Map();
+  for (const entry of records.values()) {
+    if (!entry.name) continue;
+    const rawCls = rawClassificationById.get(entry.id);
+    if (!rawCls) continue;
+    if (entry.rank === 'GENUS') {
+      const word = entry.name.trim().replace(/^×\s*/, '').split(/\s+/)[0].toLowerCase();
+      if (word) genusClassificationByWord.set(word, rawCls);
+    }
+  }
+  for (const entry of records.values()) {
+    if (!entry.name || !GENUS_INHERIT_RANKS.has(entry.rank)) continue;
+    const rawCls = rawClassificationById.get(entry.id);
+    if (!rawCls) continue;
+    const word = entry.name.trim().replace(/^×\s*/, '').split(/\s+/)[0].toLowerCase();
+    if (word && !genusClassificationByWord.has(word)) {
+      genusClassificationByWord.set(word, rawCls);
+    }
+  }
+
+  const classifications = [];
+  const classificationIndexBySig = new Map();
+  const sortedRecordIds = [...records.keys()].sort();
+  for (const id of sortedRecordIds) {
+    const entry = records.get(id);
+    let rawCls = rawClassificationById.get(id) || null;
+    if (!rawCls && entry.parentId) {
+      rawCls = rawClassificationById.get(entry.parentId) || null;
+    }
+    if (!rawCls && entry.name) {
+      const canInheritFromGenus =
+        GENUS_INHERIT_RANKS.has(entry.rank) ||
+        (!entry.rank && entry.name.trim().replace(/^×\s*/, '').split(/\s+/).length >= 2);
+      if (canInheritFromGenus) {
+        const word = entry.name.trim().replace(/^×\s*/, '').split(/\s+/)[0].toLowerCase();
+        rawCls = genusClassificationByWord.get(word) || null;
+      }
+    }
+    const normalized = normalizeClassificationEntry(rawCls, records);
+    if (!normalized) continue;
+    const sig = classificationSignature(normalized);
+    let clsIdx = classificationIndexBySig.get(sig);
+    if (clsIdx === undefined) {
+      clsIdx = classifications.length;
+      classifications.push(normalized);
+      classificationIndexBySig.set(sig, clsIdx);
+    }
+    if (!slimDescriptions[id]) slimDescriptions[id] = {};
+    slimDescriptions[id].cls = clsIdx;
+  }
+
   // Omit null/false/empty optional fields to keep species-index.json compact.
   const compactIndex = {};
   for (const [id, entry] of records.entries()) {
@@ -610,7 +702,7 @@ function buildSpeciesIndexAndDescriptions(
     compactIndex[id] = out;
   }
 
-  return { speciesIndex: compactIndex, descriptions: slimDescriptions, bioregionCodes };
+  return { speciesIndex: compactIndex, descriptions: slimDescriptions, classifications, bioregionCodes };
 }
 
 function compilePhotosIndex(rawIndex) {
@@ -749,11 +841,12 @@ async function main() {
   const rawDescriptions = (await fileExists(descriptionsPath))
     ? await loadJSON(descriptionsPath)
     : { taxa: {} };
-  const { speciesIndex, descriptions } = buildSpeciesIndexAndDescriptions(
+  const { speciesIndex, descriptions, classifications } = buildSpeciesIndexAndDescriptions(
     dichotomous,
     multi,
     rawDescriptions.taxa || {},
-    bioregionCodes
+    bioregionCodes,
+    rawDescriptions.classifications || []
   );
   await writeJSON(path.join(webDataDir, 'species-index.json'), {
     bioregionCodes,
@@ -761,6 +854,7 @@ async function main() {
   });
   await writeJSON(path.join(webDataDir, 'descriptions.json'), {
     ...(rawDescriptions.generatedAt ? { generatedAt: rawDescriptions.generatedAt } : {}),
+    ...(classifications.length ? { classifications } : {}),
     taxa: descriptions
   });
 

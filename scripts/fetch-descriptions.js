@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 
-// Fetches VicFlora taxon profiles (description, distribution/habitat, notes) for
+// Fetches VicFlora taxon profiles (description, distribution/habitat, notes),
+// bioregions, and higher classification (kingdom/phylum/class/order/family) for
 // every taxon linked from the scraped KeyBase keys, multi-access keys, accepted
 // species children of genera, accepted infraspecific children of species, and
 // accepted taxa cross-referenced inside descriptions, storing sanitized HTML in
 // vicflora-data/taxon-descriptions.json. Already-fetched taxa are skipped.
 //
 // Usage:
-//   node scripts/fetch-descriptions.js              # all taxa
-//   node scripts/fetch-descriptions.js --key 2168   # only taxa in the given key(s)
-//   node scripts/fetch-descriptions.js --limit 100  # stop after N new taxa
+//   node scripts/fetch-descriptions.js                          # all taxa
+//   node scripts/fetch-descriptions.js --key 2168               # only taxa in the given key(s)
+//   node scripts/fetch-descriptions.js --limit 100              # stop after N new taxa
+//   node scripts/fetch-descriptions.js --backfill-classification # backfill missing classifications
+//   node scripts/fetch-descriptions.js --refresh-classification  # re-fetch all classifications
 
 const fs = require('fs').promises;
 const path = require('path');
@@ -19,21 +22,77 @@ const { summarizeTaxonBioregions } = require('./fetch-bioregions');
 const ENDPOINT = 'https://vicflora.rbg.vic.gov.au/graphql';
 const BATCH_SIZE = 50;
 const CHILDREN_BATCH_SIZE = 100;
+const CLASSIFICATION_BATCH_SIZE = 100;
 const REQUEST_DELAY_MS = 500;
+const CLASSIFICATION_DELAY_MS = 250;
 const TAXON_URL = /\/flora\/taxon\/([0-9a-f-]{36})/i;
 const SPECIES_RANKS = new Set(['SPECIES']);
 const INFRASPECIFIC_RANKS = new Set(['SUBSPECIES', 'VARIETY', 'FORM']);
+const CLASSIFICATION_RANK_MAP = [
+  ['KINGDOM', 'kingdom'],
+  ['PHYLUM', 'phylum'],
+  ['CLASS', 'class'],
+  ['ORDER', 'order'],
+  ['FAMILY', 'family']
+];
 
 const root = path.resolve(__dirname, '..');
 const outPath = path.join(root, 'vicflora-data', 'taxon-descriptions.json');
 
 function parseArgs(argv) {
-  const args = { keys: [], limit: Infinity };
+  const args = {
+    keys: [],
+    limit: Infinity,
+    backfillClassification: false,
+    refreshClassification: false
+  };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--key') args.keys.push(String(argv[++i]));
     else if (argv[i] === '--limit') args.limit = Number(argv[++i]);
+    else if (argv[i] === '--backfill-classification') args.backfillClassification = true;
+    else if (argv[i] === '--refresh-classification') args.refreshClassification = true;
   }
   return args;
+}
+
+function summarizeClassification(higherClassification) {
+  if (!Array.isArray(higherClassification) || !higherClassification.length) return null;
+  const byRank = new Map();
+  for (const item of higherClassification) {
+    const rank = item?.taxonRank;
+    const name = item?.taxonName?.fullName?.trim();
+    if (!rank || !name || byRank.has(rank)) continue;
+    byRank.set(rank, item.id ? { name, id: item.id } : { name });
+  }
+  const out = {};
+  for (const [rank, key] of CLASSIFICATION_RANK_MAP) {
+    if (byRank.has(rank)) out[key] = byRank.get(rank);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function classificationKey(classification) {
+  return CLASSIFICATION_RANK_MAP.map(([, key]) => {
+    const item = classification?.[key];
+    return item ? `${item.name}|${item.id || ''}` : '';
+  }).join('\x1f');
+}
+
+function createClassificationInterner(store) {
+  if (!Array.isArray(store.classifications)) store.classifications = [];
+  const indexByKey = new Map();
+  store.classifications.forEach((entry, idx) => {
+    indexByKey.set(classificationKey(entry), idx);
+  });
+  return classification => {
+    if (!classification) return null;
+    const key = classificationKey(classification);
+    if (indexByKey.has(key)) return indexByKey.get(key);
+    const idx = store.classifications.length;
+    store.classifications.push(classification);
+    indexByKey.set(key, idx);
+    return idx;
+  };
 }
 
 function taxonIdFromUrl(url) {
@@ -150,6 +209,7 @@ async function fetchBatch(ids) {
         vernacularNames { name isPreferred }
         currentProfile { profile }
         bioregions { bioregionCode occurrenceStatus establishmentMeans }
+        higherClassification { id taxonRank taxonName { fullName } }
       }`
     )
     .join('\n');
@@ -219,6 +279,7 @@ async function fetchParentSpecies(infraspecificIds) {
 }
 
 async function fetchAndStore(store, ids, fallbackNames, { acceptedOnly = false } = {}) {
+  const internClassification = createClassificationInterner(store);
   let stored = 0;
   for (let i = 0; i < ids.length; i += BATCH_SIZE) {
     const batch = ids.slice(i, i + BATCH_SIZE);
@@ -228,6 +289,7 @@ async function fetchAndStore(store, ids, fallbackNames, { acceptedOnly = false }
       if (acceptedOnly && (!taxon || taxon.taxonomicStatus !== 'ACCEPTED')) return;
       const profile = taxon?.currentProfile?.profile;
       const bioregions = summarizeTaxonBioregions(taxon?.bioregions);
+      const cls = internClassification(summarizeClassification(taxon?.higherClassification));
       const preferredVernacular = taxon?.preferredVernacularName?.name?.trim() || null;
       const seenVern = new Set(preferredVernacular ? [preferredVernacular.toLowerCase()] : []);
       const alternateVernaculars = [];
@@ -246,7 +308,8 @@ async function fetchAndStore(store, ids, fallbackNames, { acceptedOnly = false }
         vernacular: preferredVernacular,
         ...(alternateVernaculars.length ? { vernaculars: alternateVernaculars } : {}),
         html: profile ? sanitizeProfile(profile) : null,
-        bioregions
+        bioregions,
+        cls
       };
       stored += 1;
     });
@@ -258,6 +321,46 @@ async function fetchAndStore(store, ids, fallbackNames, { acceptedOnly = false }
   return stored;
 }
 
+async function backfillTaxonClassifications(store, { refresh = false } = {}) {
+  if (refresh) store.classifications = [];
+  const internClassification = createClassificationInterner(store);
+  const allIds = Object.keys(store.taxa || {});
+  const todo = refresh
+    ? allIds
+    : allIds.filter(id => !Object.prototype.hasOwnProperty.call(store.taxa[id], 'cls'));
+
+  console.log(`${allIds.length} taxa in descriptions, ${todo.length} to fetch classification for.`);
+  if (!todo.length) return;
+
+  let withClassification = 0;
+  for (let i = 0; i < todo.length; i += CLASSIFICATION_BATCH_SIZE) {
+    const batch = todo.slice(i, i + CLASSIFICATION_BATCH_SIZE);
+    const fields = batch
+      .map(
+        (id, index) =>
+          `t${index}: taxonConcept(id: "${id}") { higherClassification { id taxonRank taxonName { fullName } } }`
+      )
+      .join('\n');
+
+    const data = await queryGraphQL(`{ ${fields} }`);
+    batch.forEach((id, index) => {
+      const taxon = data[`t${index}`];
+      const cls = internClassification(summarizeClassification(taxon?.higherClassification));
+      store.taxa[id].cls = cls;
+      if (cls !== null) withClassification += 1;
+    });
+
+    if ((i + CLASSIFICATION_BATCH_SIZE) % 1000 === 0 || i + CLASSIFICATION_BATCH_SIZE >= todo.length) {
+      store.generatedAt = new Date().toISOString();
+      await fs.writeFile(outPath, JSON.stringify(store));
+      console.log(
+        `Fetched classification for ${Math.min(i + CLASSIFICATION_BATCH_SIZE, todo.length)}/${todo.length} (${withClassification} with data, ${store.classifications.length} unique)`
+      );
+    }
+    await new Promise(resolve => setTimeout(resolve, CLASSIFICATION_DELAY_MS));
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   let store = { taxa: {} };
@@ -265,6 +368,11 @@ async function main() {
     store = JSON.parse(await fs.readFile(outPath, 'utf8'));
   } catch {
     // First run.
+  }
+
+  if (args.backfillClassification || args.refreshClassification) {
+    await backfillTaxonClassifications(store, { refresh: args.refreshClassification });
+    return;
   }
 
   // 1. Direct key taxa (dichotomous items & scopes + multi-access entities).
@@ -317,6 +425,9 @@ async function main() {
   if (linkedIds.length) {
     await fetchAndStore(store, linkedIds, new Map(), { acceptedOnly: true });
   }
+
+  // 6. Backfill higher classification for any previously fetched taxa.
+  await backfillTaxonClassifications(store);
 }
 
 if (require.main === module) {
@@ -326,4 +437,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { sanitizeProfile };
+module.exports = { sanitizeProfile, summarizeClassification };

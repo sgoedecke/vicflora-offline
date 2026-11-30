@@ -71,7 +71,8 @@ node scripts/fetch-descriptions.js --key 2168 # just the taxa in one key
 ```
 
 Fetches each taxon's VicFlora profile (description, distribution & habitat,
-notes) and common name via GraphQL, sanitizes the HTML, and stores it in
+notes), common names, and higher classification (kingdom through family) via
+GraphQL, sanitizes the HTML, and stores it in
 `vicflora-data/taxon-descriptions.json`. Already-fetched taxa are skipped. The
 web build copies it to `web/public/data/descriptions.json`, which the app loads
 on demand for key results and the Species Search tab.

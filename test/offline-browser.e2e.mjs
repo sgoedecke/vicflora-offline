@@ -342,6 +342,8 @@ async function run() {
     );
     assert.equal(offlineBoot.onLine, false);
     assert.equal(offlineBoot.ver, `v${manifest.shellHash.slice(0, 7)}`);
+    const homeSubtitleDisplay = await cdp.eval(`getComputedStyle(document.querySelector('.header-subtitle')).display`);
+    assert.notEqual(homeSubtitleDisplay, 'none', 'Expected header subtitle to be visible on home page');
     console.log(`   Offline hard reload booted cleanly (${offlineBoot.ver}, ${offlineBoot.multiCards} multi-access quick-start cards).`);
 
     // 3. Open Dichotomous Key from Home (verifying Home pill taxon counts first), walk across a linked key transition, test Bracketed view + Back + Restart.
@@ -592,6 +594,47 @@ async function run() {
     assert.equal(glossSwitchResult.secondActive, true);
     assert.equal(glossSwitchResult.closedHidden, true);
     assert.equal(glossSwitchResult.secondAfterClose, false);
+
+    // Verify classification section renders under notes on the taxon view page.
+    const classificationCheck = await cdp.eval(`(() => {
+      const desc = document.querySelector('#species-detail .taxon-description');
+      if (!desc) return null;
+      const children = Array.from(desc.children).map(el => el.className);
+      const clsEl = desc.querySelector('.classification');
+      if (!clsEl) return { children, rows: [] };
+      const dts = Array.from(clsEl.querySelectorAll('dt'));
+      const dds = Array.from(clsEl.querySelectorAll('dd'));
+      const rows = dts.map((dt, i) => ({
+        label: dt.textContent.trim(),
+        value: dds[i]?.textContent?.trim() || '',
+        href: dds[i]?.querySelector('a')?.getAttribute('href') || null
+      }));
+      const notesIdx = children.findIndex(c => c.split(/\\s+/).includes('notes'));
+      const clsIdx = children.findIndex(c => c.split(/\\s+/).includes('classification'));
+      return { children, notesIdx, clsIdx, rows };
+    })()`);
+    assert.ok(classificationCheck, 'Expected taxon description container');
+    assert.ok(
+      classificationCheck.clsIdx > classificationCheck.notesIdx,
+      `Expected classification after notes, got order ${JSON.stringify(classificationCheck.children)}`
+    );
+    assert.deepEqual(
+      classificationCheck.rows.map(r => [r.label, r.value]),
+      [
+        ['Kingdom', 'Plantae'],
+        ['Phylum', 'Tracheophyta'],
+        ['Class', 'Magnoliopsida'],
+        ['Order', 'Asterales'],
+        ['Family', 'Asteraceae']
+      ]
+    );
+    assert.match(
+      classificationCheck.rows.find(r => r.label === 'Family')?.href || '',
+      /^#\/taxon\/[0-9a-f-]{36}$/,
+      'Expected Family classification row to link to its offline taxon page'
+    );
+    const taxonSubtitleDisplay = await cdp.eval(`getComputedStyle(document.querySelector('.header-subtitle')).display`);
+    assert.equal(taxonSubtitleDisplay, 'none', 'Expected header subtitle to be hidden on taxon view page');
 
     // Verify geolocation was NEVER auto-prompted when rendering the species bioregion map.
     const geoCallsBeforeOptIn = await cdp.eval(`window.__geoCallCount || 0`);
