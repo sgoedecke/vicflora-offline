@@ -978,7 +978,7 @@ async function run() {
     );
     assert.equal(hibbertiaFiltered.count, 6);
 
-    // Click Clear on the active-location banner -> banner hides and Hibbertia expands to all 37 Victorian species.
+    // Click Clear on the active-location banner -> banner hides and Hibbertia expands to all 38 Victorian species.
     await cdp.eval(`document.getElementById('location-banner-clear').click()`);
     const hibbertiaCleared = await waitFor(
       () =>
@@ -990,11 +990,11 @@ async function run() {
           const stored = localStorage.getItem('vicflora-user-location');
           const geoCalls = window.__geoCallCount || 0;
           const highlighted = document.querySelectorAll('#location-map-host path.location-picker-region.is-selected').length;
-          return label === 'Set location' && banner?.hidden && stored === null && heading === 'Species (37)' && count === 37 && highlighted === 0
+          return label === 'Set location' && banner?.hidden && stored === null && heading === 'Species (38)' && count === 38 && highlighted === 0
             ? { heading, count, geoCalls, highlighted }
             : null;
         })()`),
-      { timeoutMs: 5000, label: 'Banner Clear resets location and expands Hibbertia to 37 species' }
+      { timeoutMs: 5000, label: 'Banner Clear resets location and expands Hibbertia to 38 species' }
     );
     assert.equal(hibbertiaCleared.geoCalls, 0, 'Manual location flow must never call geolocation');
 

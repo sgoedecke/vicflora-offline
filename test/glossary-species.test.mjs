@@ -289,7 +289,7 @@ test('findGenusSpecies returns sorted species for a genus statewide and filtered
   const allHibbertia = findGenusSpecies(index, hibbertiaGenus);
   const mumHibbertia = findGenusSpecies(index, hibbertiaGenus, { bioregionCode: 'MuM' });
 
-  assert.equal(allHibbertia.length, 37);
+  assert.equal(allHibbertia.length, 38);
   assert.equal(mumHibbertia.length, 6);
   assert.ok(allHibbertia.every(sp => sp.rank === 'SPECIES' && /^Hibbertia\s/.test(sp.name)));
   assert.ok(
@@ -303,10 +303,18 @@ test('findGenusSpecies returns sorted species for a genus statewide and filtered
   assert.ok(allAcacia.length > 100);
   assert.ok(mumAcacia.length > 0 && mumAcacia.length < allAcacia.length);
 
-  // Cyathea has 4 species statewide and 0 in Murray Mallee.
+  // Cyathea has 5 species statewide and 0 in Murray Mallee.
   const cyatheaGenus = [...index.values()].find(e => e.rank === 'GENUS' && e.name === 'Cyathea');
-  assert.equal(findGenusSpecies(index, cyatheaGenus).length, 4);
+  assert.equal(findGenusSpecies(index, cyatheaGenus).length, 5);
   assert.equal(findGenusSpecies(index, cyatheaGenus, { bioregionCode: 'MuM' }).length, 0);
+
+  // Single-species genera without a sub-key (e.g. Neurachne) still resolve their Victorian species.
+  const neurachneGenus = index.get('fbe112c1-ff3c-40c3-b90b-902d41324154');
+  assert.equal(neurachneGenus?.rank, 'GENUS');
+  const neurachneSpecies = findGenusSpecies(index, neurachneGenus);
+  assert.equal(neurachneSpecies.length, 1);
+  assert.equal(neurachneSpecies[0].name, 'Neurachne alopecuroidea');
+  assert.ok(neurachneGenus.br > 0, 'single-species genus should inherit bioregions from its species');
 
   // Non-genus entries return an empty list.
   assert.deepEqual(findGenusSpecies(index, allHibbertia[0]), []);

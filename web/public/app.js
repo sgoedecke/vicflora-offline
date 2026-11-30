@@ -1397,8 +1397,13 @@ function scrollToCouplet(number, { flash = true, smooth = true, markCurrent = tr
 function showResult(item, via = null, { fromCouplet = null } = {}) {
   dichResult = { item, via };
   dichElements.result.classList.add('visible');
-  const taxonId = via?.taxonId || item.taxonId;
   const nextKey = item.toKey || via?.toKey;
+  const baseTaxonId = via?.taxonId || item.taxonId;
+  const baseEntry = baseTaxonId ? taxonIndex.get(baseTaxonId) : null;
+  const keylessGenusSpecies =
+    !via && !nextKey && baseEntry?.rank === 'GENUS' ? findGenusSpecies(taxonIndex, baseEntry) : [];
+  const soleGenusSpecies = keylessGenusSpecies.length === 1 ? keylessGenusSpecies[0] : null;
+  const taxonId = soleGenusSpecies ? soleGenusSpecies.id : baseTaxonId;
   const lines = [];
 
   if (nextKey) {
@@ -1417,8 +1422,18 @@ function showResult(item, via = null, { fromCouplet = null } = {}) {
 
   if (via) {
     lines.push(`<p>Represented in Victoria by <strong>${escapeHtml(via.name || '')}</strong>.</p>`);
+  } else if (soleGenusSpecies) {
+    const soleHref = formatRoute({ view: 'taxon', taxonId: soleGenusSpecies.id });
+    lines.push(
+      `<p>Represented in Victoria by <a class="link scientific_name" href="${escapeHtml(soleHref)}"><strong>${escapeHtml(soleGenusSpecies.name)}</strong></a>.</p>`
+    );
   }
   lines.push('<div class="taxon-description"></div>');
+
+  if (keylessGenusSpecies.length > 1) {
+    const genusSpeciesHtml = buildGenusSpeciesHtml(baseEntry);
+    if (genusSpeciesHtml) lines.push(genusSpeciesHtml);
+  }
 
   if (nextKey) {
     const href = formatRoute({ view: 'key', keyId: String(nextKey) });
@@ -1431,13 +1446,16 @@ function showResult(item, via = null, { fromCouplet = null } = {}) {
     lines.push(`<p><a href="${escapeHtml(href)}">Open full taxon profile →</a></p>`);
   }
   const itemUrl = item.taxonId ? taxonUrlFromId(item.taxonId) : item.url;
-  const viaUrl = via?.taxonId ? taxonUrlFromId(via.taxonId) : via?.url;
+  const viaUrl = via?.taxonId
+    ? taxonUrlFromId(via.taxonId)
+    : via?.url || (soleGenusSpecies ? taxonUrlFromId(soleGenusSpecies.id) : null);
+  const viaLabel = via?.name || soleGenusSpecies?.name || '';
   if (itemUrl) {
     lines.push(`<p><a href="${escapeHtml(itemUrl)}" target="_blank" rel="noopener">Open VicFlora entry</a></p>`);
   }
   if (viaUrl) {
     lines.push(
-      `<p><a href="${escapeHtml(viaUrl)}" target="_blank" rel="noopener">Open VicFlora entry for ${escapeHtml(via.name || '')}</a></p>`
+      `<p><a href="${escapeHtml(viaUrl)}" target="_blank" rel="noopener">Open VicFlora entry for ${escapeHtml(viaLabel)}</a></p>`
     );
   }
   if (fromCouplet != null) {

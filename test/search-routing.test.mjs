@@ -93,7 +93,7 @@ test('parseRoute and formatRoute round-trip all supported hash routes', () => {
 
 test('bundled search-index.json and species-index.json cover all taxa, canonical dichotomous keys, and multi-access keys', () => {
   assert.equal(searchIndexRaw.multiAccessKeys.length, 11);
-  assert.equal(taxonIndex.size, 8049);
+  assert.equal(taxonIndex.size, 8238);
 
   const expectedDichCount = listSearchableKeys(dichBundle).length;
   assert.equal(searchIndexRaw.dichotomousKeys.length, expectedDichCount);
@@ -229,7 +229,7 @@ test('unified search expands common names across punctuation, alternates, and ke
 });
 
 test('loadSpeciesIndex preserves keys, toKey, rank, and vernacular', () => {
-  assert.equal(taxonIndex.size, 8049);
+  assert.equal(taxonIndex.size, 8238);
   assert.equal(speciesIndexRaw.bioregionCodes.length, 28);
   assert.equal(taxonIndex.bioregionCodes.length, 28);
   const acacia = [...taxonIndex.values()].find(t => t.name === 'Acacia');

@@ -2,9 +2,9 @@
 
 // Fetches VicFlora taxon profiles (description, distribution/habitat, notes) for
 // every taxon linked from the scraped KeyBase keys, multi-access keys, accepted
-// infraspecific children of species, and accepted taxa cross-referenced inside
-// descriptions, storing sanitized HTML in vicflora-data/taxon-descriptions.json.
-// Already-fetched taxa are skipped.
+// species children of genera, accepted infraspecific children of species, and
+// accepted taxa cross-referenced inside descriptions, storing sanitized HTML in
+// vicflora-data/taxon-descriptions.json. Already-fetched taxa are skipped.
 //
 // Usage:
 //   node scripts/fetch-descriptions.js              # all taxa
@@ -21,6 +21,7 @@ const BATCH_SIZE = 50;
 const CHILDREN_BATCH_SIZE = 100;
 const REQUEST_DELAY_MS = 500;
 const TAXON_URL = /\/flora\/taxon\/([0-9a-f-]{36})/i;
+const SPECIES_RANKS = new Set(['SPECIES']);
 const INFRASPECIFIC_RANKS = new Set(['SUBSPECIES', 'VARIETY', 'FORM']);
 
 const root = path.resolve(__dirname, '..');
@@ -157,10 +158,10 @@ async function fetchBatch(ids) {
   return ids.map((_, index) => data[`t${index}`] || null);
 }
 
-async function fetchAcceptedChildren(speciesIds) {
+async function fetchAcceptedChildren(parentIds, allowedRanks = INFRASPECIFIC_RANKS, label = 'accepted infraspecific taxa') {
   const children = new Map();
-  for (let i = 0; i < speciesIds.length; i += CHILDREN_BATCH_SIZE) {
-    const batch = speciesIds.slice(i, i + CHILDREN_BATCH_SIZE);
+  for (let i = 0; i < parentIds.length; i += CHILDREN_BATCH_SIZE) {
+    const batch = parentIds.slice(i, i + CHILDREN_BATCH_SIZE);
     const fields = batch
       .map(
         (id, index) => `t${index}: taxonConcept(id: "${id}") {
@@ -176,13 +177,13 @@ async function fetchAcceptedChildren(speciesIds) {
     const data = await queryGraphQL(`{ ${fields} }`);
     for (const parent of Object.values(data)) {
       for (const child of parent?.children || []) {
-        if (child?.id && child.taxonomicStatus === 'ACCEPTED' && INFRASPECIFIC_RANKS.has(child.taxonRank)) {
+        if (child?.id && child.taxonomicStatus === 'ACCEPTED' && allowedRanks.has(child.taxonRank)) {
           children.set(child.id, child.taxonName?.fullName || null);
         }
       }
     }
-    if ((i + CHILDREN_BATCH_SIZE) % 1000 === 0 || i + CHILDREN_BATCH_SIZE >= speciesIds.length) {
-      console.log(`Checked children for ${Math.min(i + CHILDREN_BATCH_SIZE, speciesIds.length)}/${speciesIds.length} species (${children.size} accepted infraspecific taxa found)`);
+    if ((i + CHILDREN_BATCH_SIZE) % 1000 === 0 || i + CHILDREN_BATCH_SIZE >= parentIds.length) {
+      console.log(`Checked children for ${Math.min(i + CHILDREN_BATCH_SIZE, parentIds.length)}/${parentIds.length} parents (${children.size} ${label} found)`);
     }
     await new Promise(resolve => setTimeout(resolve, REQUEST_DELAY_MS));
   }
@@ -276,18 +277,30 @@ async function main() {
 
   if (args.keys.length || Number.isFinite(args.limit)) return;
 
-  // 2. Accepted infraspecific children (subspecies/varieties/forms) of all species.
+  // 2. Accepted species children of all bundled genera (covers single-species
+  //    genera with no species key and species omitted from keys).
+  const genusIds = Object.entries(store.taxa)
+    .filter(([, entry]) => entry?.rank === 'GENUS')
+    .map(([id]) => id);
+  const genusSpecies = await fetchAcceptedChildren(genusIds, SPECIES_RANKS, 'accepted species');
+  const genusSpeciesTodo = [...genusSpecies.keys()].filter(id => !(id in store.taxa));
+  console.log(`${genusSpeciesTodo.length} missing accepted species under genera to fetch.`);
+  if (genusSpeciesTodo.length) {
+    await fetchAndStore(store, genusSpeciesTodo, genusSpecies);
+  }
+
+  // 3. Accepted infraspecific children (subspecies/varieties/forms) of all species.
   const speciesIds = Object.entries(store.taxa)
     .filter(([, entry]) => entry?.rank === 'SPECIES')
     .map(([id]) => id);
-  const children = await fetchAcceptedChildren(speciesIds);
+  const children = await fetchAcceptedChildren(speciesIds, INFRASPECIFIC_RANKS, 'accepted infraspecific taxa');
   const childTodo = [...children.keys()].filter(id => !(id in store.taxa));
   console.log(`${childTodo.length} missing accepted infraspecific children to fetch.`);
   if (childTodo.length) {
     await fetchAndStore(store, childTodo, children);
   }
 
-  // 3. Accepted parent species of infraspecific taxa (for profiles whose parent wasn't in a key).
+  // 4. Accepted parent species of infraspecific taxa (for profiles whose parent wasn't in a key).
   const infraspecificIds = Object.entries(store.taxa)
     .filter(([, entry]) => INFRASPECIFIC_RANKS.has(entry?.rank))
     .map(([id]) => id);
@@ -298,7 +311,7 @@ async function main() {
     await fetchAndStore(store, parentTodo, parents);
   }
 
-  // 4. Accepted taxa cross-referenced via data-taxon links inside bundled descriptions.
+  // 5. Accepted taxa cross-referenced via data-taxon links inside bundled descriptions.
   const linkedIds = [...collectLinkedTaxonIds(store.taxa)].filter(id => !(id in store.taxa));
   console.log(`${linkedIds.length} unbundled data-taxon link targets to check (keeping ACCEPTED only).`);
   if (linkedIds.length) {
