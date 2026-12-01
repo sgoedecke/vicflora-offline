@@ -232,6 +232,7 @@ export function searchUnified(
   index,
   query,
   {
+    scope = 'all',
     multiLimit = 5,
     dichLimit = 8,
     taxonLimit = 20,
@@ -240,10 +241,17 @@ export function searchUnified(
     bioregionCodes = null
   } = {}
 ) {
+  const activeScope = scope === 'keys' || scope === 'species' ? scope : 'all';
+  const includeMulti = activeScope === 'all';
+  const includeDich = activeScope === 'all' || activeScope === 'keys';
+  const includeTaxa = activeScope === 'all' || activeScope === 'species';
+  const includeGlossary = activeScope === 'all';
+
   const q = normalizeQuery(query);
   if (!index || q.length < 2) {
     return {
       query: q,
+      scope: activeScope,
       multiAccessKeys: [],
       dichotomousKeys: [],
       taxa: [],
@@ -296,102 +304,110 @@ export function searchUnified(
   }
 
   const multiScored = [];
-  for (const entry of index.multiAccessKeys) {
-    const titleScore = scoreField(entry._title, q, alts, tokens);
-    const aliasMatch = bestCommonScore(entry._aliases);
-    let score = -1;
-    if (titleScore >= 0 && aliasMatch.score >= 0) {
-      score = Math.min(titleScore, aliasMatch.score + 0.5);
-    } else if (titleScore >= 0) {
-      score = titleScore;
-    } else if (aliasMatch.score >= 0) {
-      score = aliasMatch.score + 0.5;
+  if (includeMulti) {
+    for (const entry of index.multiAccessKeys) {
+      const titleScore = scoreField(entry._title, q, alts, tokens);
+      const aliasMatch = bestCommonScore(entry._aliases);
+      let score = -1;
+      if (titleScore >= 0 && aliasMatch.score >= 0) {
+        score = Math.min(titleScore, aliasMatch.score + 0.5);
+      } else if (titleScore >= 0) {
+        score = titleScore;
+      } else if (aliasMatch.score >= 0) {
+        score = aliasMatch.score + 0.5;
+      }
+      if (score >= 0) {
+        multiScored.push({ entry, score });
+      }
     }
-    if (score >= 0) {
-      multiScored.push({ entry, score });
-    }
+    multiScored.sort((a, b) => a.score - b.score || a.entry.title.localeCompare(b.entry.title));
   }
-  multiScored.sort((a, b) => a.score - b.score || a.entry.title.localeCompare(b.entry.title));
 
   const dichScored = [];
   let totalMatchingDichKeys = 0;
-  for (const entry of index.dichotomousKeys) {
-    let score = -1;
-    if (entry._id === q) {
-      score = 0;
-    } else {
-      const titleScore = scoreField(entry._title, q, alts, tokens);
-      const scopeScore = entry._scope ? scoreField(entry._scope, q, alts, tokens) : -1;
-      const aliasMatch = bestCommonScore(entry._aliases);
-      const candidates = [
-        titleScore >= 0 ? titleScore : null,
-        scopeScore >= 0 ? scopeScore + 0.5 : null,
-        aliasMatch.score >= 0 ? aliasMatch.score + 0.75 : null
-      ].filter(v => v != null);
-      if (candidates.length) {
-        score = Math.min(...candidates);
+  if (includeDich) {
+    for (const entry of index.dichotomousKeys) {
+      let score = -1;
+      if (entry._id === q) {
+        score = 0;
+      } else {
+        const titleScore = scoreField(entry._title, q, alts, tokens);
+        const scopeScore = entry._scope ? scoreField(entry._scope, q, alts, tokens) : -1;
+        const aliasMatch = bestCommonScore(entry._aliases);
+        const candidates = [
+          titleScore >= 0 ? titleScore : null,
+          scopeScore >= 0 ? scopeScore + 0.5 : null,
+          aliasMatch.score >= 0 ? aliasMatch.score + 0.75 : null
+        ].filter(v => v != null);
+        if (candidates.length) {
+          score = Math.min(...candidates);
+        }
+      }
+      if (score >= 0) {
+        totalMatchingDichKeys += 1;
+        if (!filterBit || !entry.br || (entry.br & filterBit) !== 0) {
+          dichScored.push({ entry, score });
+        }
       }
     }
-    if (score >= 0) {
-      totalMatchingDichKeys += 1;
-      if (!filterBit || !entry.br || (entry.br & filterBit) !== 0) {
-        dichScored.push({ entry, score });
-      }
-    }
+    dichScored.sort(
+      (a, b) =>
+        a.score - b.score ||
+        a.entry.title.length - b.entry.title.length ||
+        a.entry.title.localeCompare(b.entry.title)
+    );
   }
-  dichScored.sort(
-    (a, b) =>
-      a.score - b.score ||
-      a.entry.title.length - b.entry.title.length ||
-      a.entry.title.localeCompare(b.entry.title)
-  );
 
   const taxonScored = [];
   let totalMatchingTaxa = 0;
-  for (const entry of index.taxa) {
-    const nameScore = scoreField(entry._name, q, alts, tokens);
-    const vernMatch = bestCommonScore(entry._commonFields);
-    const vernScore = vernMatch.score;
-    let score = -1;
-    let matchedVernacular = null;
-    if (nameScore >= 0 && vernScore >= 0) {
-      score = Math.min(nameScore, vernScore + 0.5);
-      if (vernScore + 0.5 < nameScore && vernMatch.label && vernMatch.label !== entry.vernacular) {
-        matchedVernacular = vernMatch.label;
+  if (includeTaxa) {
+    for (const entry of index.taxa) {
+      const nameScore = scoreField(entry._name, q, alts, tokens);
+      const vernMatch = bestCommonScore(entry._commonFields);
+      const vernScore = vernMatch.score;
+      let score = -1;
+      let matchedVernacular = null;
+      if (nameScore >= 0 && vernScore >= 0) {
+        score = Math.min(nameScore, vernScore + 0.5);
+        if (vernScore + 0.5 < nameScore && vernMatch.label && vernMatch.label !== entry.vernacular) {
+          matchedVernacular = vernMatch.label;
+        }
+      } else if (nameScore >= 0) {
+        score = nameScore;
+      } else if (vernScore >= 0) {
+        score = vernScore + 0.5;
+        if (vernMatch.label && vernMatch.label !== entry.vernacular) {
+          matchedVernacular = vernMatch.label;
+        }
       }
-    } else if (nameScore >= 0) {
-      score = nameScore;
-    } else if (vernScore >= 0) {
-      score = vernScore + 0.5;
-      if (vernMatch.label && vernMatch.label !== entry.vernacular) {
-        matchedVernacular = vernMatch.label;
+      if (score >= 0) {
+        totalMatchingTaxa += 1;
+        if (!filterBit || (entry.br & filterBit) !== 0) {
+          taxonScored.push({
+            entry: matchedVernacular ? { ...entry, matchedVernacular } : entry,
+            score
+          });
+        }
       }
     }
-    if (score >= 0) {
-      totalMatchingTaxa += 1;
-      if (!filterBit || (entry.br & filterBit) !== 0) {
-        taxonScored.push({
-          entry: matchedVernacular ? { ...entry, matchedVernacular } : entry,
-          score
-        });
-      }
-    }
+    taxonScored.sort((a, b) => a.score - b.score || a.entry.name.localeCompare(b.entry.name));
   }
-  taxonScored.sort((a, b) => a.score - b.score || a.entry.name.localeCompare(b.entry.name));
 
   const glossaryScored = [];
-  for (const entry of index.glossaryTerms || []) {
-    const score = scoreField(entry._name, q, alts, tokens);
-    if (score >= 0) {
-      glossaryScored.push({ entry, score });
+  if (includeGlossary) {
+    for (const entry of index.glossaryTerms || []) {
+      const score = scoreField(entry._name, q, alts, tokens);
+      if (score >= 0) {
+        glossaryScored.push({ entry, score });
+      }
     }
+    glossaryScored.sort(
+      (a, b) =>
+        a.score - b.score ||
+        a.entry.name.length - b.entry.name.length ||
+        a.entry.name.localeCompare(b.entry.name)
+    );
   }
-  glossaryScored.sort(
-    (a, b) =>
-      a.score - b.score ||
-      a.entry.name.length - b.entry.name.length ||
-      a.entry.name.localeCompare(b.entry.name)
-  );
 
   const multiAccessKeys = multiScored.slice(0, multiLimit).map(({ entry }) => entry);
   const dichotomousKeys = dichScored.slice(0, dichLimit).map(({ entry }) => entry);
@@ -402,6 +418,7 @@ export function searchUnified(
 
   return {
     query: q,
+    scope: activeScope,
     multiAccessKeys,
     dichotomousKeys,
     taxa,

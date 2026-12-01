@@ -70,6 +70,12 @@ test('parseRoute and formatRoute round-trip all supported hash routes', () => {
     ['#/location', { view: 'location' }, '#/location'],
     ['#/search/Acacia', { view: 'search', query: 'Acacia', all: false }, '#/search/Acacia'],
     ['#/search/sweet%20bursaria/all', { view: 'search', query: 'sweet bursaria', all: true }, '#/search/sweet%20bursaria/all'],
+    ['#/keys', { view: 'search', scope: 'keys', query: '', all: false }, '#/keys'],
+    ['#/keys/Acacia', { view: 'search', scope: 'keys', query: 'Acacia', all: false }, '#/keys/Acacia'],
+    ['#/keys/sweet%20bursaria/all', { view: 'search', scope: 'keys', query: 'sweet bursaria', all: true }, '#/keys/sweet%20bursaria/all'],
+    ['#/species', { view: 'search', scope: 'species', query: '', all: false }, '#/species'],
+    ['#/species/Acacia', { view: 'search', scope: 'species', query: 'Acacia', all: false }, '#/species/Acacia'],
+    ['#/species/sweet%20bursaria/all', { view: 'search', scope: 'species', query: 'sweet bursaria', all: true }, '#/species/sweet%20bursaria/all'],
     ['#/search', { view: 'home' }, '#/'],
     ['#/unknown/path', { view: 'home' }, '#/']
   ];
@@ -81,6 +87,14 @@ test('parseRoute and formatRoute round-trip all supported hash routes', () => {
     assert.equal(routesEqual(parsed, parseRoute(canonical)), true);
   }
 
+  assert.equal(
+    routesEqual(parseRoute('#/keys/Acacia'), parseRoute('#/species/Acacia')),
+    false
+  );
+  assert.equal(
+    routesEqual(parseRoute('#/keys/Acacia'), parseRoute('#/search/Acacia')),
+    false
+  );
   assert.equal(
     routesEqual(parseRoute('#/key/1903'), parseRoute('#/key/1903/bracketed')),
     false
@@ -192,6 +206,21 @@ test('unified search groups Multi-Access Keys, Dichotomous Keys, and Taxa togeth
     phyllodes.glossaryTerms.some(g => g.name === 'phyllode'),
     'Plural glossary query "phyllodes" should match "phyllode"'
   );
+
+  // Scoped searches restrict results to the requested category.
+  const acaciaKeysOnly = searchUnified(searchIndex, 'Acacia', { scope: 'keys' });
+  assert.equal(acaciaKeysOnly.scope, 'keys');
+  assert.ok(acaciaKeysOnly.dichotomousKeys.some(k => k.title === 'Acacia'));
+  assert.equal(acaciaKeysOnly.multiAccessKeys.length, 0);
+  assert.equal(acaciaKeysOnly.taxa.length, 0);
+  assert.equal(acaciaKeysOnly.glossaryTerms.length, 0);
+
+  const acaciaSpeciesOnly = searchUnified(searchIndex, 'Acacia', { scope: 'species' });
+  assert.equal(acaciaSpeciesOnly.scope, 'species');
+  assert.equal(acaciaSpeciesOnly.taxa[0]?.name, 'Acacia');
+  assert.equal(acaciaSpeciesOnly.multiAccessKeys.length, 0);
+  assert.equal(acaciaSpeciesOnly.dichotomousKeys.length, 0);
+  assert.equal(acaciaSpeciesOnly.glossaryTerms.length, 0);
 });
 
 test('unified search expands common names across punctuation, alternates, and keys', () => {

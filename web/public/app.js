@@ -68,6 +68,7 @@ const searchElements = {
 const homeElements = {
   content: document.querySelector('#home-content'),
   dichCount: document.querySelector('#home-dich-count'),
+  speciesCount: document.querySelector('#home-species-count'),
   multiDropdown: document.querySelector('#home-multi-dropdown'),
   multiCount: document.querySelector('#home-multi-count'),
   multiList: document.querySelector('#home-multi-list')
@@ -165,6 +166,7 @@ let currentRoute = { view: 'home' };
 let previousRoute = null;
 let hasInAppHistory = false;
 let searchTakeoverOpen = false;
+let activeSearchScope = 'all';
 let activeSearchIndex = -1;
 let searchIgnoreLocationFilter = false;
 
@@ -547,14 +549,21 @@ function applyHashChange({ recordHistory = true } = {}) {
   }
   currentRoute = nextRoute;
   if (currentRoute.view === 'search') {
-    searchElements.input.value = currentRoute.query;
+    activeSearchScope = currentRoute.scope || 'all';
+    searchElements.input.value = currentRoute.query || '';
     searchIgnoreLocationFilter = Boolean(currentRoute.all);
     searchTakeoverOpen = true;
     activeSearchIndex = -1;
-    if (document.activeElement === searchElements.input) {
+    renderUnifiedSearch();
+    if (!currentRoute.query) {
+      requestAnimationFrame(() => {
+        if (currentRoute.view === 'search' && !searchElements.input.value) {
+          searchElements.input.focus();
+        }
+      });
+    } else if (document.activeElement === searchElements.input) {
       searchElements.input.blur();
     }
-    renderUnifiedSearch();
   } else {
     clearUnifiedSearch({ focus: false });
     if (document.activeElement === searchElements.input) {
@@ -613,25 +622,46 @@ function formatTaxonCount(count) {
   return `${count.toLocaleString()} ${count === 1 ? 'taxon' : 'taxa'}`;
 }
 
+function formatKeyCount(count) {
+  if (!Number.isFinite(count)) return '';
+  return `${count.toLocaleString()} ${count === 1 ? 'key' : 'keys'}`;
+}
+
 function getSingleActiveBioregionIndex(ctx = getActiveBioregionContext()) {
   if (!ctx || ctx.codes.length !== 1 || !Array.isArray(taxonIndex?.bioregionCodes)) return -1;
   return taxonIndex.bioregionCodes.indexOf(ctx.codes[0]);
+}
+
+function countVisibleDichotomousKeys(filterBit = 0) {
+  const keys = unifiedSearchIndex?.dichotomousKeys || [];
+  if (!filterBit) return keys.length;
+  let count = 0;
+  for (const entry of keys) {
+    if (!entry.br || (entry.br & filterBit) !== 0) count += 1;
+  }
+  return count;
+}
+
+function countVisibleTaxa(filterBit = 0) {
+  const taxa = unifiedSearchIndex?.taxa || [];
+  if (!filterBit) return taxa.length;
+  let count = 0;
+  for (const entry of taxa) {
+    if ((entry.br & filterBit) !== 0) count += 1;
+  }
+  return count;
 }
 
 function renderHomeQuickStart() {
   const ctx = getActiveBioregionContext();
   const isMultiRegionArea = Boolean(ctx && ctx.codes.length > 1);
   const regionIdx = getSingleActiveBioregionIndex(ctx);
+  const filterBit = ctx ? ctx.bit : 0;
 
   if (homeElements.dichCount) {
-    const rootTaxa = unifiedSearchIndex?.rootDichTaxa;
-    const dichCount = isMultiRegionArea
-      ? null
-      : rootTaxa && regionIdx >= 0 && Number.isFinite(rootTaxa.byRegion?.[regionIdx])
-        ? rootTaxa.byRegion[regionIdx]
-        : rootTaxa?.total;
+    const dichCount = unifiedSearchIndex ? countVisibleDichotomousKeys(filterBit) : null;
     if (Number.isFinite(dichCount)) {
-      homeElements.dichCount.textContent = formatTaxonCount(dichCount);
+      homeElements.dichCount.textContent = formatKeyCount(dichCount);
       homeElements.dichCount.hidden = false;
     } else {
       homeElements.dichCount.textContent = '';
@@ -639,9 +669,20 @@ function renderHomeQuickStart() {
     }
   }
 
+  if (homeElements.speciesCount) {
+    const speciesCount = unifiedSearchIndex ? countVisibleTaxa(filterBit) : null;
+    if (Number.isFinite(speciesCount)) {
+      homeElements.speciesCount.textContent = formatTaxonCount(speciesCount);
+      homeElements.speciesCount.hidden = false;
+    } else {
+      homeElements.speciesCount.textContent = '';
+      homeElements.speciesCount.hidden = true;
+    }
+  }
+
   if (homeElements.multiCount) {
     if (multiKeyMetaList.length) {
-      homeElements.multiCount.textContent = `${multiKeyMetaList.length} ${multiKeyMetaList.length === 1 ? 'key' : 'keys'}`;
+      homeElements.multiCount.textContent = formatKeyCount(multiKeyMetaList.length);
       homeElements.multiCount.hidden = false;
     } else {
       homeElements.multiCount.textContent = '';
@@ -707,6 +748,85 @@ function updateActiveSearchHighlight() {
   });
 }
 
+function syncSearchScopeChrome(isSearching) {
+  const scope = isSearching ? activeSearchScope : 'all';
+  if (scope === 'keys') {
+    searchElements.input.placeholder = 'Search dichotomous keys';
+    searchElements.input.setAttribute('aria-label', 'Search dichotomous keys');
+  } else if (scope === 'species') {
+    searchElements.input.placeholder = 'Search species';
+    searchElements.input.setAttribute('aria-label', 'Search species and common names');
+  } else {
+    searchElements.input.placeholder = 'Search all Victorian flora';
+    searchElements.input.setAttribute('aria-label', 'Search species, common names, keys, or glossary');
+  }
+}
+
+function renderSearchLocationBannerHtml(userLoc, userAreaLabel, isLocationFiltered) {
+  if (!userLoc) return '';
+  const pinIcon = `
+    <svg class="location-banner-icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+      <path d="M10 2a5.5 5.5 0 0 0-5.5 5.5c0 4.05 5.5 10.5 5.5 10.5s5.5-6.45 5.5-10.5A5.5 5.5 0 0 0 10 2Zm0 7.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z" fill="currentColor" />
+    </svg>
+  `;
+  if (isLocationFiltered) {
+    return `
+      <div class="location-banner search-location-banner" role="region" aria-label="Search location filter">
+        <div class="location-banner-info">
+          ${pinIcon}
+          <span>Filtering to <strong>${escapeHtml(userAreaLabel)}</strong></span>
+        </div>
+        <div class="location-banner-actions">
+          <a href="#/location" class="location-banner-change">Change</a>
+          <button type="button" class="secondary location-banner-clear" data-search-location-toggle="all">Show all Victoria</button>
+        </div>
+      </div>
+    `;
+  }
+  if (searchIgnoreLocationFilter) {
+    return `
+      <div class="location-banner search-location-banner is-unfiltered" role="region" aria-label="Search location filter">
+        <div class="location-banner-info">
+          ${pinIcon}
+          <span>Showing all Victoria</span>
+        </div>
+        <div class="location-banner-actions">
+          <button type="button" class="secondary location-banner-clear" data-search-location-toggle="region">Filter to ${escapeHtml(userAreaLabel)}</button>
+        </div>
+      </div>
+    `;
+  }
+  return '';
+}
+
+function renderDichKeyListItems(entries, { isMultiRegionSearch, activeRegionIdx }) {
+  return entries
+    .map(entry => {
+      const showScope =
+        entry.scope && entry.scope.toLowerCase() !== (entry.title || '').toLowerCase();
+      const count = isMultiRegionSearch
+        ? null
+        : activeRegionIdx >= 0 && Number.isFinite(entry.byRegion?.[activeRegionIdx])
+          ? entry.byRegion[activeRegionIdx]
+          : entry.taxa;
+      const badgeHtml = Number.isFinite(count)
+        ? `<span class="result-badge result-badge--dich">${escapeHtml(formatTaxonCount(count))}</span>`
+        : '';
+      return `
+        <li>
+          <a class="search-result-item" role="option" href="${escapeHtml(formatRoute({ view: 'key', keyId: entry.id }))}">
+            <span class="search-result-main">
+              <span class="search-result-title">${escapeHtml(entry.title)}</span>
+              ${showScope ? `<span class="search-result-sub">${escapeHtml(entry.scope)}</span>` : ''}
+            </span>
+            ${badgeHtml ? `<span class="search-result-badges">${badgeHtml}</span>` : ''}
+          </a>
+        </li>
+      `;
+    })
+    .join('');
+}
+
 function renderUnifiedSearch() {
   const query = searchElements.input.value;
   const trimmed = query.trim();
@@ -720,6 +840,7 @@ function renderUnifiedSearch() {
   if (searchElements.cancel) {
     searchElements.cancel.hidden = !isSearching;
   }
+  syncSearchScopeChrome(isSearching);
 
   if (!isSearching) {
     searchElements.results.hidden = true;
@@ -736,13 +857,6 @@ function renderUnifiedSearch() {
   searchElements.results.hidden = false;
   searchElements.input.setAttribute('aria-expanded', 'true');
 
-  if (trimmed.length < 2) {
-    searchElements.results.innerHTML =
-      '<div class="search-empty">Type at least 2 characters to search species, common names, keys, or glossary.</div>';
-    activeSearchIndex = -1;
-    return;
-  }
-
   if (!unifiedSearchIndex) {
     searchElements.results.innerHTML = '<p class="search-empty">Loading search index…</p>';
     return;
@@ -757,6 +871,67 @@ function renderUnifiedSearch() {
     activeBioregionCodes.length === 1 && Array.isArray(taxonIndex?.bioregionCodes)
       ? taxonIndex.bioregionCodes.indexOf(activeBioregionCodes[0])
       : -1;
+  let activeFilterBit = 0;
+  for (const code of activeBioregionCodes) {
+    const bit = unifiedSearchIndex.bioregionBitByCode?.get(code) || 0;
+    if (bit) activeFilterBit |= bit;
+  }
+
+  const locationBannerHtml = renderSearchLocationBannerHtml(userLoc, userAreaLabel, isLocationFiltered);
+
+  if (trimmed.length < 2) {
+    const blocks = [];
+    if (locationBannerHtml) blocks.push(locationBannerHtml);
+
+    if (activeSearchScope === 'keys' && trimmed.length === 0) {
+      const visibleKeys = activeFilterBit
+        ? unifiedSearchIndex.dichotomousKeys.filter(entry => !entry.br || (entry.br & activeFilterBit) !== 0)
+        : unifiedSearchIndex.dichotomousKeys;
+      const BROWSE_LIMIT = 50;
+      const shownKeys = visibleKeys.slice(0, BROWSE_LIMIT);
+      if (shownKeys.length) {
+        const items = renderDichKeyListItems(shownKeys, {
+          isMultiRegionSearch: activeBioregionCodes.length > 1,
+          activeRegionIdx
+        });
+        blocks.push(
+          renderSearchGroup(`Dichotomous Keys (${visibleKeys.length.toLocaleString()})`, items)
+        );
+        if (visibleKeys.length > BROWSE_LIMIT) {
+          blocks.push(
+            `<p class="search-browse-note">Showing ${BROWSE_LIMIT} of ${visibleKeys.length.toLocaleString()} keys — type above to filter by genus, family, common name, or key ID.</p>`
+          );
+        }
+      } else {
+        blocks.push('<p class="search-empty">No dichotomous keys available for this location.</p>');
+      }
+      searchElements.results.innerHTML = blocks.join('');
+      activeSearchIndex = -1;
+      return;
+    }
+
+    if (activeSearchScope === 'species' && trimmed.length === 0) {
+      const visibleCount = countVisibleTaxa(activeFilterBit);
+      const regionNote = isLocationFiltered ? ` in ${escapeHtml(userAreaLabel)}` : ' in Victoria';
+      blocks.push(
+        `<p class="search-empty">Type a scientific or common name to search ${visibleCount.toLocaleString()} taxa${regionNote} — e.g. <em>Acacia</em>, river red gum, buttercup.</p>`
+      );
+      searchElements.results.innerHTML = blocks.join('');
+      activeSearchIndex = -1;
+      return;
+    }
+
+    const shortHint =
+      activeSearchScope === 'keys'
+        ? 'Type at least 2 characters to search dichotomous keys.'
+        : activeSearchScope === 'species'
+          ? 'Type at least 2 characters to search species and common names.'
+          : 'Type at least 2 characters to search species, common names, keys, or glossary.';
+    blocks.push(`<div class="search-empty">${shortHint}</div>`);
+    searchElements.results.innerHTML = blocks.join('');
+    activeSearchIndex = -1;
+    return;
+  }
 
   const {
     multiAccessKeys,
@@ -766,47 +941,17 @@ function renderUnifiedSearch() {
     filteredOutDichKeys,
     filteredOutTaxa
   } = searchUnified(unifiedSearchIndex, trimmed, {
+    scope: activeSearchScope,
     multiLimit: 8,
-    dichLimit: 12,
-    taxonLimit: 30,
+    dichLimit: activeSearchScope === 'keys' ? 50 : 12,
+    taxonLimit: activeSearchScope === 'species' ? 50 : 30,
     glossaryLimit: 10,
     bioregionCodes: activeBioregionCodes
   });
 
   const groups = [];
-
-  if (userLoc) {
-    const pinIcon = `
-      <svg class="location-banner-icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
-        <path d="M10 2a5.5 5.5 0 0 0-5.5 5.5c0 4.05 5.5 10.5 5.5 10.5s5.5-6.45 5.5-10.5A5.5 5.5 0 0 0 10 2Zm0 7.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z" fill="currentColor" />
-      </svg>
-    `;
-    if (isLocationFiltered) {
-      groups.push(`
-        <div class="location-banner search-location-banner" role="region" aria-label="Search location filter">
-          <div class="location-banner-info">
-            ${pinIcon}
-            <span>Filtering to <strong>${escapeHtml(userAreaLabel)}</strong></span>
-          </div>
-          <div class="location-banner-actions">
-            <a href="#/location" class="location-banner-change">Change</a>
-            <button type="button" class="secondary location-banner-clear" data-search-location-toggle="all">Show all Victoria</button>
-          </div>
-        </div>
-      `);
-    } else if (searchIgnoreLocationFilter) {
-      groups.push(`
-        <div class="location-banner search-location-banner is-unfiltered" role="region" aria-label="Search location filter">
-          <div class="location-banner-info">
-            ${pinIcon}
-            <span>Showing all Victoria</span>
-          </div>
-          <div class="location-banner-actions">
-            <button type="button" class="secondary location-banner-clear" data-search-location-toggle="region">Filter to ${escapeHtml(userAreaLabel)}</button>
-          </div>
-        </div>
-      `);
-    }
+  if (locationBannerHtml) {
+    groups.push(locationBannerHtml);
   }
 
   if (multiAccessKeys.length) {
@@ -830,32 +975,10 @@ function renderUnifiedSearch() {
   }
 
   if (dichotomousKeys.length) {
-    const isMultiRegionSearch = activeBioregionCodes.length > 1;
-    const items = dichotomousKeys
-      .map(entry => {
-        const showScope =
-          entry.scope && entry.scope.toLowerCase() !== (entry.title || '').toLowerCase();
-        const count = isMultiRegionSearch
-          ? null
-          : activeRegionIdx >= 0 && Number.isFinite(entry.byRegion?.[activeRegionIdx])
-            ? entry.byRegion[activeRegionIdx]
-            : entry.taxa;
-        const badgeHtml = Number.isFinite(count)
-          ? `<span class="result-badge result-badge--dich">${escapeHtml(formatTaxonCount(count))}</span>`
-          : '';
-        return `
-          <li>
-            <a class="search-result-item" role="option" href="${escapeHtml(formatRoute({ view: 'key', keyId: entry.id }))}">
-              <span class="search-result-main">
-                <span class="search-result-title">${escapeHtml(entry.title)}</span>
-                ${showScope ? `<span class="search-result-sub">${escapeHtml(entry.scope)}</span>` : ''}
-              </span>
-              ${badgeHtml ? `<span class="search-result-badges">${badgeHtml}</span>` : ''}
-            </a>
-          </li>
-        `;
-      })
-      .join('');
+    const items = renderDichKeyListItems(dichotomousKeys, {
+      isMultiRegionSearch: activeBioregionCodes.length > 1,
+      activeRegionIdx
+    });
     groups.push(renderSearchGroup(`Dichotomous Keys (${dichotomousKeys.length})`, items));
   }
 
@@ -932,9 +1055,16 @@ function renderUnifiedSearch() {
     groups.push(renderSearchGroup(`Glossary (${glossaryTerms.length})`, items));
   }
 
-  if (!groups.length || (userLoc && groups.length === 1)) {
-    const emptyHtml = `<p class="search-empty">No keys, taxa, or glossary terms matching “${escapeHtml(trimmed)}”.</p>`;
-    searchElements.results.innerHTML = groups.length ? `${groups[0]}${emptyHtml}` : emptyHtml;
+  const hasResultGroups = locationBannerHtml ? groups.length > 1 : groups.length > 0;
+  if (!hasResultGroups) {
+    const noun =
+      activeSearchScope === 'keys'
+        ? 'dichotomous keys'
+        : activeSearchScope === 'species'
+          ? 'species or taxa'
+          : 'keys, taxa, or glossary terms';
+    const emptyHtml = `<p class="search-empty">No ${noun} matching “${escapeHtml(trimmed)}”.</p>`;
+    searchElements.results.innerHTML = locationBannerHtml ? `${groups[0]}${emptyHtml}` : emptyHtml;
     activeSearchIndex = -1;
     return;
   }
@@ -943,11 +1073,43 @@ function renderUnifiedSearch() {
   activeSearchIndex = -1;
 }
 
-function clearUnifiedSearch({ focus = false } = {}) {
+function buildSearchRoute(query, { scope = activeSearchScope, all = searchIgnoreLocationFilter } = {}) {
+  const normalizedScope = scope === 'keys' || scope === 'species' ? scope : null;
+  const trimmed = String(query || '').trim();
+  if (normalizedScope) {
+    return {
+      view: 'search',
+      scope: normalizedScope,
+      query: trimmed,
+      all: Boolean(trimmed && all)
+    };
+  }
+  if (!trimmed) return null;
+  return {
+    view: 'search',
+    query: trimmed,
+    all: Boolean(all)
+  };
+}
+
+function clearUnifiedSearch({ focus = false, keepScope = false } = {}) {
   searchElements.input.value = '';
-  searchTakeoverOpen = false;
   activeSearchIndex = -1;
-  searchIgnoreLocationFilter = false;
+  if (keepScope && (activeSearchScope === 'keys' || activeSearchScope === 'species')) {
+    searchTakeoverOpen = true;
+    searchIgnoreLocationFilter = false;
+    if (currentRoute.view === 'search') {
+      const updated = buildSearchRoute('', { scope: activeSearchScope, all: false });
+      if (updated) {
+        historyTracker.replaceUrl(formatRoute(updated));
+        currentRoute = updated;
+      }
+    }
+  } else {
+    activeSearchScope = 'all';
+    searchTakeoverOpen = false;
+    searchIgnoreLocationFilter = false;
+  }
   renderUnifiedSearch();
   if (focus) searchElements.input.focus();
 }
@@ -975,25 +1137,26 @@ function commitSearchAndNavigate(targetRoute) {
   }
   const trimmed = searchElements.input.value.trim();
   if (trimmed.length >= 2) {
-    const searchRoute = {
-      view: 'search',
-      query: trimmed,
-      all: Boolean(searchIgnoreLocationFilter)
-    };
-    const searchHash = formatRoute(searchRoute);
-    if (currentRoute.view === 'search') {
-      if (!routesEqual(currentRoute, searchRoute)) {
-        historyTracker.replaceUrl(searchHash);
+    const searchRoute = buildSearchRoute(trimmed, {
+      scope: activeSearchScope,
+      all: searchIgnoreLocationFilter
+    });
+    if (searchRoute) {
+      const searchHash = formatRoute(searchRoute);
+      if (currentRoute.view === 'search') {
+        if (!routesEqual(currentRoute, searchRoute)) {
+          historyTracker.replaceUrl(searchHash);
+          currentRoute = searchRoute;
+        }
+      } else {
+        historyTracker.pushUrl(searchHash);
+        previousRoute = currentRoute;
         currentRoute = searchRoute;
+        hasInAppHistory = true;
+        updateHistoryNavButtons();
       }
-    } else {
-      historyTracker.pushUrl(searchHash);
-      previousRoute = currentRoute;
-      currentRoute = searchRoute;
-      hasInAppHistory = true;
-      updateHistoryNavButtons();
     }
-  } else {
+  } else if (currentRoute.view !== 'search') {
     clearUnifiedSearch({ focus: false });
   }
   searchElements.input.blur();
@@ -1002,12 +1165,16 @@ function commitSearchAndNavigate(targetRoute) {
 
 function initUnifiedSearch() {
   searchElements.input.addEventListener('input', () => {
-    searchTakeoverOpen = searchElements.input.value.trim().length >= 2;
+    if (currentRoute.view === 'search') {
+      searchTakeoverOpen = true;
+    } else {
+      searchTakeoverOpen = searchElements.input.value.trim().length >= 2;
+    }
     renderUnifiedSearch();
   });
 
   searchElements.input.addEventListener('focus', () => {
-    if (searchElements.input.value.trim().length >= 2) {
+    if (currentRoute.view === 'search' || searchElements.input.value.trim().length >= 2) {
       searchTakeoverOpen = true;
       renderUnifiedSearch();
     }
@@ -1050,7 +1217,7 @@ function initUnifiedSearch() {
   });
 
   searchElements.clear.addEventListener('click', () => {
-    clearUnifiedSearch({ focus: true });
+    clearUnifiedSearch({ focus: true, keepScope: currentRoute.view === 'search' });
   });
 
   searchElements.cancel?.addEventListener('click', () => {
@@ -1065,8 +1232,11 @@ function initUnifiedSearch() {
       searchIgnoreLocationFilter = toggleBtn.dataset.searchLocationToggle === 'all';
       if (currentRoute.view === 'search') {
         const trimmed = searchElements.input.value.trim();
-        if (trimmed.length >= 2) {
-          const updatedRoute = { view: 'search', query: trimmed, all: searchIgnoreLocationFilter };
+        const updatedRoute = buildSearchRoute(trimmed, {
+          scope: activeSearchScope,
+          all: searchIgnoreLocationFilter
+        });
+        if (updatedRoute) {
           historyTracker.replaceUrl(formatRoute(updatedRoute));
           currentRoute = updatedRoute;
         }

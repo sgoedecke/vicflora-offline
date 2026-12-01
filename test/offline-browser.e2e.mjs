@@ -346,25 +346,92 @@ async function run() {
     assert.notEqual(homeSubtitleDisplay, 'none', 'Expected header subtitle to be visible on home page');
     console.log(`   Offline hard reload booted cleanly (${offlineBoot.ver}, ${offlineBoot.multiCards} multi-access quick-start cards).`);
 
-    // 3. Open Dichotomous Key from Home (verifying Home pill taxon counts first), walk across a linked key transition, test Bracketed view + Back + Restart.
-    console.log('3. Checking Home pill taxon counts and walking dichotomous key offline across a linked key transition...');
+    // 3. Check redesigned Home buttons (Search dichotomous keys, Search species, Multi-access keys) + filtered search + dichotomous walk.
+    console.log('3. Checking Home counts, filtered dichotomous/species search, and walking dichotomous key offline...');
     const homeCountsStatewide = await waitFor(
       () =>
         cdp.eval(`(() => {
           const dichCount = document.getElementById('home-dich-count')?.textContent?.trim() || '';
+          const speciesCount = document.getElementById('home-species-count')?.textContent?.trim() || '';
           const multiCounts = Array.from(document.querySelectorAll('#home-multi-list .quick-key-card')).map(card => ({
             title: card.querySelector('strong')?.textContent?.trim() || '',
             count: card.querySelector('.quick-key-count')?.textContent?.trim() || ''
           }));
           const acacia = multiCounts.find(c => /acacia/i.test(c.title));
-          return dichCount && acacia?.count ? { dichCount, acaciaCount: acacia.count, totalCards: multiCounts.length } : null;
+          return dichCount && speciesCount && acacia?.count
+            ? { dichCount, speciesCount, acaciaCount: acacia.count, totalCards: multiCounts.length }
+            : null;
         })()`),
-      { timeoutMs: 5000, label: 'Home pill taxon counts' }
+      { timeoutMs: 5000, label: 'Home button counts and multi-access cards' }
     );
-    assert.match(homeCountsStatewide.dichCount, /\btaxa$/);
+    assert.match(homeCountsStatewide.dichCount, /\bkeys$/);
+    assert.match(homeCountsStatewide.speciesCount, /\btaxa$/);
     assert.equal(homeCountsStatewide.acaciaCount, '146 taxa');
 
-    await cdp.eval(`document.querySelector('.home-dich-btn').click()`);
+    // Click "Search species" -> enters species-filtered search; typing "Acacia" returns only Taxa & Species.
+    await cdp.eval(`document.getElementById('home-search-species-btn').click()`);
+    await waitFor(
+      () =>
+        cdp.eval(`window.location.hash === '#/species' && document.body.classList.contains('is-searching')`),
+      { timeoutMs: 5000, label: 'Search species filtered view' }
+    );
+    await cdp.eval(`(() => {
+      const input = document.getElementById('unified-search');
+      input.value = 'Acacia';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const speciesOnlyCheck = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const box = document.getElementById('unified-search-results');
+          const taxa = box?.querySelectorAll('a.search-result-item[href^="#/taxon/"]').length || 0;
+          const keys = box?.querySelectorAll('a.search-result-item[href^="#/key/"]').length || 0;
+          const multi = box?.querySelectorAll('a.search-result-item[href^="#/multi/"]').length || 0;
+          return taxa > 0 ? { taxa, keys, multi } : null;
+        })()`),
+      { timeoutMs: 5000, label: 'species-filtered Acacia search' }
+    );
+    assert.equal(speciesOnlyCheck.keys, 0, 'Species-filtered search must not include dichotomous keys');
+    assert.equal(speciesOnlyCheck.multi, 0, 'Species-filtered search must not include multi-access keys');
+    await cdp.eval(`document.getElementById('unified-search-cancel').click()`);
+    await waitFor(
+      () => cdp.eval(`document.getElementById('view-home')?.classList.contains('visible') && !document.body.classList.contains('is-searching')`),
+      { timeoutMs: 5000, label: 'returned to Home from species search' }
+    );
+
+    // Click "Search dichotomous keys" -> enters keys-filtered search; typing "Acacia" returns only dichotomous keys; clearing shows Main groups (1903).
+    await cdp.eval(`document.getElementById('home-search-keys-btn').click()`);
+    await waitFor(
+      () =>
+        cdp.eval(`window.location.hash === '#/keys' && document.querySelectorAll('#unified-search-results a.search-result-item[href="#/key/1903"]').length === 1`),
+      { timeoutMs: 5000, label: 'Search dichotomous keys initial browse list with Key 1903' }
+    );
+    await cdp.eval(`(() => {
+      const input = document.getElementById('unified-search');
+      input.value = 'Acacia';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const keysOnlyCheck = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const box = document.getElementById('unified-search-results');
+          const taxa = box?.querySelectorAll('a.search-result-item[href^="#/taxon/"]').length || 0;
+          const keys = box?.querySelectorAll('a.search-result-item[href^="#/key/"]').length || 0;
+          const multi = box?.querySelectorAll('a.search-result-item[href^="#/multi/"]').length || 0;
+          return keys > 0 ? { taxa, keys, multi } : null;
+        })()`),
+      { timeoutMs: 5000, label: 'dichotomous-keys-filtered Acacia search' }
+    );
+    assert.equal(keysOnlyCheck.taxa, 0, 'Dichotomous-key-filtered search must not include taxa');
+    assert.equal(keysOnlyCheck.multi, 0, 'Dichotomous-key-filtered search must not include multi-access keys');
+
+    await cdp.eval(`document.getElementById('unified-search-clear').click()`);
+    await waitFor(
+      () =>
+        cdp.eval(`window.location.hash === '#/keys' && document.querySelectorAll('#unified-search-results a.search-result-item[href="#/key/1903"]').length === 1`),
+      { timeoutMs: 5000, label: 'clearing dichotomous key search restores browse list' }
+    );
+    await cdp.eval(`document.querySelector('#unified-search-results a.search-result-item[href="#/key/1903"]').click()`);
     await waitFor(
       () => cdp.eval(`document.querySelectorAll('#dichotomous-options > button[data-index]').length > 0`),
       { timeoutMs: 10000, label: 'dichotomous root options' }

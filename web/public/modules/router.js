@@ -53,6 +53,14 @@ export function parseRoute(hash) {
     return { view: 'search', query: first, all: second === 'all' };
   }
 
+  if (section === 'keys') {
+    return { view: 'search', scope: 'keys', query: first || '', all: Boolean(first && second === 'all') };
+  }
+
+  if (section === 'species') {
+    return { view: 'search', scope: 'species', query: first || '', all: Boolean(first && second === 'all') };
+  }
+
   return { view: 'home' };
 }
 
@@ -92,9 +100,17 @@ export function formatRoute(route) {
     return '#/location';
   }
 
-  if (route.view === 'search' && route.query) {
-    const encoded = encodeURIComponent(String(route.query));
-    return route.all ? `#/search/${encoded}/all` : `#/search/${encoded}`;
+  if (route.view === 'search') {
+    if (route.scope === 'keys' || route.scope === 'species') {
+      const base = `#/${route.scope}`;
+      if (!route.query) return base;
+      const encoded = encodeURIComponent(String(route.query));
+      return route.all ? `${base}/${encoded}/all` : `${base}/${encoded}`;
+    }
+    if (route.query) {
+      const encoded = encodeURIComponent(String(route.query));
+      return route.all ? `#/search/${encoded}/all` : `#/search/${encoded}`;
+    }
   }
 
   return '#/';
@@ -115,7 +131,11 @@ export function routesEqual(a, b) {
     return a.term === b.term;
   }
   if (a.view === 'search') {
-    return a.query === b.query && Boolean(a.all) === Boolean(b.all);
+    return (
+      (a.scope || null) === (b.scope || null) &&
+      a.query === b.query &&
+      Boolean(a.all) === Boolean(b.all)
+    );
   }
   return true;
 }
