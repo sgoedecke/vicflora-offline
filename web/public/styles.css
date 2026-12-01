@@ -1718,9 +1718,6 @@ body.lightbox-open {
   --map-border: rgba(15, 23, 42, 0.24);
   --map-neighbor-stroke: #334155;
   --map-inspect-stroke: #0f172a;
-  --map-native: #15803d;
-  --map-introduced: #d97706;
-  --map-uncertain: #0284c7;
   --map-present: #15803d;
   --map-density-1: #bbf7d0;
   --map-density-2: #86efac;
@@ -1736,45 +1733,6 @@ body.lightbox-open {
   background: var(--map-bg);
 }
 
-.bioregion-mode-bar {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0 0.45rem 0.25rem;
-}
-
-.bioregion-mode-toggle {
-  display: inline-flex;
-  padding: 0.14rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.04);
-  gap: 0.12rem;
-}
-
-.bioregion-mode-btn {
-  appearance: none;
-  border: none;
-  border-radius: 999px;
-  padding: 0.2rem 0.6rem;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.74rem;
-  font-weight: 600;
-  line-height: 1.25;
-  cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.bioregion-mode-btn:hover {
-  color: var(--fg);
-}
-
-.bioregion-mode-btn[aria-pressed='true'] {
-  background: var(--accent);
-  color: #ffffff;
-}
-
 .bioregion-map-stage {
   width: 100%;
 }
@@ -1787,6 +1745,7 @@ body.lightbox-open {
 }
 
 .bioregion-shape {
+  fill: var(--map-absent);
   stroke: var(--map-border);
   stroke-width: 0.9;
   stroke-linejoin: round;
@@ -1798,41 +1757,32 @@ body.lightbox-open {
   fill: var(--map-absent);
 }
 
-.bioregion-shape[data-status='native'],
 .bioregion-shape[data-status='present'] {
-  fill: var(--map-native);
+  fill: var(--map-present);
 }
 
-.bioregion-shape[data-status='introduced'] {
-  fill: var(--map-introduced);
+.bioregion-shape[data-density='0'] {
+  fill: var(--map-absent);
 }
 
-.bioregion-shape[data-status='uncertain'] {
-  fill: var(--map-uncertain);
-}
-
-.bioregion-map-card[data-mode='density'] .bioregion-shape[data-density='1'] {
+.bioregion-shape[data-density='1'] {
   fill: var(--map-density-1);
 }
 
-.bioregion-map-card[data-mode='density'] .bioregion-shape[data-density='2'] {
+.bioregion-shape[data-density='2'] {
   fill: var(--map-density-2);
 }
 
-.bioregion-map-card[data-mode='density'] .bioregion-shape[data-density='3'] {
+.bioregion-shape[data-density='3'] {
   fill: var(--map-density-3);
 }
 
-.bioregion-map-card[data-mode='density'] .bioregion-shape[data-density='4'] {
+.bioregion-shape[data-density='4'] {
   fill: var(--map-density-4);
 }
 
-.bioregion-map-card[data-mode='density'] .bioregion-shape[data-density='5'] {
+.bioregion-shape[data-density='5'] {
   fill: var(--map-density-5);
-}
-
-.bioregion-map-card[data-mode='density'] .bioregion-legend-status {
-  display: none;
 }
 
 .bioregion-proximity-layer,
@@ -2256,46 +2206,36 @@ body.lightbox-open {
   flex-shrink: 0;
 }
 
-.bioregion-swatch--native,
 .bioregion-swatch--present {
-  background: var(--map-native);
-}
-
-.bioregion-swatch--introduced {
-  background: var(--map-introduced);
-}
-
-.bioregion-swatch--uncertain {
-  background: var(--map-uncertain);
-}
-
-.bioregion-swatch--density[data-density='1'],
-.bioregion-map-card[data-mode='density'] .bioregion-swatch[data-density='1'] {
-  background: var(--map-density-1);
-}
-
-.bioregion-swatch--density[data-density='2'],
-.bioregion-map-card[data-mode='density'] .bioregion-swatch[data-density='2'] {
-  background: var(--map-density-2);
-}
-
-.bioregion-swatch--density[data-density='3'],
-.bioregion-map-card[data-mode='density'] .bioregion-swatch[data-density='3'] {
-  background: var(--map-density-3);
-}
-
-.bioregion-swatch--density[data-density='4'],
-.bioregion-map-card[data-mode='density'] .bioregion-swatch[data-density='4'] {
-  background: var(--map-density-4);
-}
-
-.bioregion-swatch--density[data-density='5'],
-.bioregion-map-card[data-mode='density'] .bioregion-swatch[data-density='5'] {
-  background: var(--map-density-5);
+  background: var(--map-present);
 }
 
 .bioregion-swatch--absent {
   background: var(--map-absent);
+}
+
+.bioregion-swatch[data-density='0'] {
+  background: var(--map-absent);
+}
+
+.bioregion-swatch[data-density='1'] {
+  background: var(--map-density-1);
+}
+
+.bioregion-swatch[data-density='2'] {
+  background: var(--map-density-2);
+}
+
+.bioregion-swatch[data-density='3'] {
+  background: var(--map-density-3);
+}
+
+.bioregion-swatch[data-density='4'] {
+  background: var(--map-density-4);
+}
+
+.bioregion-swatch[data-density='5'] {
+  background: var(--map-density-5);
 }
 
 .bioregion-swatch--user {
@@ -2654,9 +2594,6 @@ code {
     --map-border: rgba(248, 250, 252, 0.22);
     --map-neighbor-stroke: #cbd5e1;
     --map-inspect-stroke: #f8fafc;
-    --map-native: #22c55e;
-    --map-introduced: #f59e0b;
-    --map-uncertain: #38bdf8;
     --map-present: #22c55e;
     --map-density-1: #16402b;
     --map-density-2: #15803d;
@@ -2664,14 +2601,6 @@ code {
     --map-density-4: #22c55e;
     --map-density-5: #4ade80;
     --map-user: #60a5fa;
-  }
-
-  .bioregion-mode-toggle {
-    background: rgba(148, 163, 184, 0.1);
-  }
-
-  .bioregion-mode-btn[aria-pressed='true'] {
-    color: #0f172a;
   }
 
   .bioregion-user-dot {

@@ -22,10 +22,8 @@ import {
   computeBioregionNeighbors,
   findNeighborRegions,
   LOCATION_STORAGE_KEY,
-  MAP_MODE_STORAGE_KEY,
-  getSavedMapMode,
-  saveMapMode,
-  LocationTracker
+  LocationTracker,
+  createBioregionMap
 } from '../web/public/modules/bioregions.js';
 
 const require = createRequire(import.meta.url);
@@ -367,9 +365,11 @@ test('circle area selection finds intersecting bioregions and persists radius + 
   assert.deepEqual(legacyTracker.getLocation()?.bioregionCodes, ['GipP']);
 });
 
-test('getDensityLevel maps counts to 5 absolute log buckets', () => {
+test('getDensityLevel maps 0 records to level 0 and positive counts to 5 absolute log buckets', () => {
   assert.equal(DENSITY_BUCKETS.length, 5);
-  assert.equal(getDensityLevel(0), 1);
+  assert.equal(getDensityLevel(0), 0);
+  assert.equal(getDensityLevel(-1), 0);
+  assert.equal(getDensityLevel(null), 0);
   assert.equal(getDensityLevel(1), 1);
   assert.equal(getDensityLevel(4), 1);
   assert.equal(getDensityLevel(5), 2);
@@ -380,14 +380,6 @@ test('getDensityLevel maps counts to 5 absolute log buckets', () => {
   assert.equal(getDensityLevel(499), 4);
   assert.equal(getDensityLevel(500), 5);
   assert.equal(getDensityLevel(12000), 5);
-
-  const storage = createMemoryStorage();
-  assert.equal(getSavedMapMode(storage), 'density');
-  saveMapMode('status', storage);
-  assert.equal(storage.getItem(MAP_MODE_STORAGE_KEY), 'status');
-  assert.equal(getSavedMapMode(storage), 'status');
-  saveMapMode('density', storage);
-  assert.equal(getSavedMapMode(storage), 'density');
 });
 
 test('normalizeTaxonBioregions extracts ALA record counts only for recorded bioregions', () => {
@@ -485,6 +477,127 @@ test('fetch-ala-counts helpers build valid WKT and attach counts only to recorde
   const stats = attachAlaCountsToTaxa(taxaStore, facets);
   assert.equal(stats.taxaWithCounts, 1);
   assert.deepEqual(taxaStore['taxon-1'].bioregions.c, { LoM: 367 });
+});
+
+test('createBioregionMap renders zero-record regions as absent/density-0 and omits native/introduced UI', () => {
+  class FakeNode {
+    constructor(tag) {
+      this.tagName = tag;
+      this.attributes = new Map();
+      this.children = [];
+      this.dataset = {};
+      this.className = '';
+      this.hidden = false;
+      this.textContent = '';
+      this.isConnected = false;
+    }
+    setAttribute(k, v) {
+      this.attributes.set(k, String(v));
+      if (k === 'class') this.className = String(v);
+    }
+    getAttribute(k) {
+      return this.attributes.has(k) ? this.attributes.get(k) : null;
+    }
+    removeAttribute(k) {
+      this.attributes.delete(k);
+    }
+    append(...nodes) {
+      for (const node of nodes) this.children.push(node);
+    }
+    replaceChildren(...nodes) {
+      this.children = [...nodes];
+    }
+    addEventListener() {}
+    findAll(pred, out = []) {
+      if (pred(this)) out.push(this);
+      for (const child of this.children) {
+        if (child instanceof FakeNode) child.findAll(pred, out);
+      }
+      return out;
+    }
+  }
+
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    createElement: tag => new FakeNode(tag),
+    createElementNS: (_ns, tag) => new FakeNode(tag),
+    createTextNode: text => ({ textContent: String(text) })
+  };
+
+  try {
+    const tracker = new LocationTracker({ storage: createMemoryStorage(), navigatorObj: null, windowObj: null });
+
+    // Taxon with ALA counts where HNF is in VicFlora (n) but has 0 ALA records, and GipP is absent.
+    const card = createBioregionMap(
+      bioregionsData,
+      { n: ['LoM', 'HNF'], i: ['VVP'], u: ['Wim'], c: { LoM: 367, VVP: 3 } },
+      { tracker }
+    );
+    assert.ok(card);
+    assert.equal(card.dataset.mode, undefined, 'no mode dataset on map card');
+    assert.equal(
+      card.findAll(n => n.className.includes('bioregion-mode')).length,
+      0,
+      'mode toggle should be removed'
+    );
+    assert.equal(
+      card.findAll(n => n.className.includes('bioregion-legend-status')).length,
+      0,
+      'native/introduced legend items should be removed'
+    );
+
+    const shapes = new Map(
+      card
+        .findAll(n => n.className === 'bioregion-shape')
+        .map(el => [el.getAttribute('data-code'), el])
+    );
+
+    // Positive-record regions shade by density level regardless of native/introduced status.
+    assert.equal(shapes.get('LoM').getAttribute('data-status'), 'present');
+    assert.equal(shapes.get('LoM').getAttribute('data-density'), '4');
+    assert.equal(shapes.get('VVP').getAttribute('data-status'), 'present');
+    assert.equal(shapes.get('VVP').getAttribute('data-density'), '1');
+
+    // Recorded in VicFlora with 0 ALA records -> density 0 & absent (light grey, not light green).
+    assert.equal(shapes.get('HNF').getAttribute('data-status'), 'absent');
+    assert.equal(shapes.get('HNF').getAttribute('data-density'), '0');
+    assert.equal(shapes.get('HNF').getAttribute('data-records'), '0');
+    assert.match(shapes.get('HNF').children[0].textContent, /No records in ALA/);
+
+    // Absent in VicFlora -> density 0 & absent (light grey).
+    assert.equal(shapes.get('GipP').getAttribute('data-status'), 'absent');
+    assert.equal(shapes.get('GipP').getAttribute('data-density'), '0');
+    assert.equal(shapes.get('GipP').getAttribute('data-records'), '0');
+
+    // No shape anywhere exposes native/introduced/uncertain in attributes or titles.
+    for (const shape of shapes.values()) {
+      const status = shape.getAttribute('data-status');
+      assert.ok(status === 'present' || status === 'absent', `unexpected status ${status}`);
+      const title = shape.children[0]?.textContent || '';
+      assert.doesNotMatch(title, /\b(Native|Introduced|Uncertain)\b/i);
+    }
+
+    // Taxon without any ALA density data falls back cleanly to present/absent with no native/introduced.
+    const noAlaCard = createBioregionMap(
+      bioregionsData,
+      { n: ['LoM'], i: ['VVP'], u: ['Wim'] },
+      { tracker }
+    );
+    const noAlaShapes = new Map(
+      noAlaCard
+        .findAll(n => n.className === 'bioregion-shape')
+        .map(el => [el.getAttribute('data-code'), el])
+    );
+    assert.equal(noAlaShapes.get('LoM').getAttribute('data-status'), 'present');
+    assert.equal(noAlaShapes.get('VVP').getAttribute('data-status'), 'present');
+    assert.equal(noAlaShapes.get('Wim').getAttribute('data-status'), 'present');
+    assert.equal(noAlaShapes.get('GipP').getAttribute('data-status'), 'absent');
+    assert.equal(noAlaShapes.get('LoM').getAttribute('data-density'), null);
+    assert.match(noAlaShapes.get('VVP').children[0].textContent, /Recorded$/);
+    assert.match(noAlaShapes.get('GipP').children[0].textContent, /Not recorded$/);
+  } finally {
+    globalThis.document = prevDocument;
+  }
 });
 
 test('generated offline manifest includes bioregions module and geometry bundle', async () => {

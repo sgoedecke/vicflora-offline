@@ -85,7 +85,8 @@ export const DENSITY_BUCKETS = [
 
 export function getDensityLevel(count) {
   const n = Number(count);
-  if (!Number.isFinite(n) || n < 5) return 1;
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (n < 5) return 1;
   if (n < 20) return 2;
   if (n < 100) return 3;
   if (n < 500) return 4;
@@ -506,7 +507,6 @@ export function extractRegionCodesFromContainer(container) {
 }
 
 export const LOCATION_STORAGE_KEY = 'vicflora-user-location';
-export const MAP_MODE_STORAGE_KEY = 'vicflora-map-mode';
 
 function getDefaultStorage() {
   try {
@@ -514,27 +514,6 @@ function getDefaultStorage() {
   } catch {
     return null;
   }
-}
-
-export function getSavedMapMode(storage = getDefaultStorage()) {
-  if (!storage) return 'density';
-  try {
-    const val = storage.getItem(MAP_MODE_STORAGE_KEY);
-    return val === 'status' ? 'status' : 'density';
-  } catch {
-    return 'density';
-  }
-}
-
-export function saveMapMode(mode, storage = getDefaultStorage()) {
-  const clean = mode === 'status' ? 'status' : 'density';
-  if (!storage) return clean;
-  try {
-    storage.setItem(MAP_MODE_STORAGE_KEY, clean);
-  } catch {
-    // Ignore storage errors in private mode.
-  }
-  return clean;
 }
 
 export function sanitizeStoredLocation(raw) {
@@ -945,14 +924,6 @@ function clientToSvgPoint(svg, clientX, clientY, projection) {
   };
 }
 
-const STATUS_LABELS = {
-  native: 'Native',
-  introduced: 'Introduced',
-  uncertain: 'Uncertain',
-  present: 'Recorded',
-  absent: 'Not recorded'
-};
-
 function formatRecordCount(count) {
   if (!Number.isFinite(count) || count <= 0) return '';
   return `${count.toLocaleString()} ${count === 1 ? 'record' : 'records'}`;
@@ -961,7 +932,7 @@ function formatRecordCount(count) {
 export function createBioregionMap(
   bioregionData,
   taxonBioregions,
-  { proseContainer = null, tracker = locationTracker, initialMode = undefined } = {}
+  { proseContainer = null, tracker = locationTracker } = {}
 ) {
   if (!bioregionData?.regions?.length || !bioregionData?.projection) return null;
 
@@ -974,57 +945,10 @@ export function createBioregionMap(
 
   const { regions, projection } = bioregionData;
   const regionByCode = new Map(regions.map(r => [r.code, r]));
+  const isShaded = code => (hasDensityData ? (recordsByCode.get(code) || 0) > 0 : statusByCode.has(code));
 
   const card = document.createElement('div');
   card.className = 'bioregion-map-card';
-
-  const canToggleMode = hasDensityData;
-  let currentMode = canToggleMode
-    ? initialMode === 'status' || initialMode === 'density'
-      ? initialMode
-      : getSavedMapMode()
-    : 'status';
-  card.dataset.mode = currentMode;
-
-  let modeButtons = [];
-  let modeBar = null;
-  if (canToggleMode) {
-    modeBar = document.createElement('div');
-    modeBar.className = 'bioregion-mode-bar';
-
-    const toggleGroup = document.createElement('div');
-    toggleGroup.className = 'bioregion-mode-toggle';
-    toggleGroup.setAttribute('role', 'group');
-    toggleGroup.setAttribute('aria-label', 'Distribution map shading');
-
-    const modes = [
-      { id: 'density', label: 'Density' },
-      { id: 'status', label: 'Native / Introduced' }
-    ];
-
-    modeButtons = modes.map(({ id, label }) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'bioregion-mode-btn';
-      btn.dataset.mode = id;
-      btn.textContent = label;
-      btn.setAttribute('aria-pressed', String(id === currentMode));
-      btn.addEventListener('click', () => {
-        if (currentMode === id) return;
-        currentMode = id;
-        card.dataset.mode = currentMode;
-        saveMapMode(currentMode);
-        for (const other of modeButtons) {
-          other.setAttribute('aria-pressed', String(other.dataset.mode === currentMode));
-        }
-        syncLegendVisibility();
-      });
-      toggleGroup.append(btn);
-      return btn;
-    });
-
-    modeBar.append(toggleGroup);
-  }
 
   const stage = document.createElement('div');
   stage.className = 'bioregion-map-stage';
@@ -1046,18 +970,20 @@ export function createBioregionMap(
   const userDot = createSvgElement('circle', { class: 'bioregion-user-dot', r: '9' });
   userLayer.append(userRadius, userHalo, userDot);
 
-  // Render absent regions first so recorded regions draw cleanly on top along shared edges.
+  // Render unshaded regions first so shaded regions draw cleanly on top along shared edges.
   const orderedRegions = [...regions].sort((a, b) => {
-    const aPresent = statusByCode.has(a.code) ? 1 : 0;
-    const bPresent = statusByCode.has(b.code) ? 1 : 0;
-    return aPresent - bPresent;
+    const aShaded = isShaded(a.code) ? 1 : 0;
+    const bShaded = isShaded(b.code) ? 1 : 0;
+    return aShaded - bShaded;
   });
 
   const pathDByCode = new Map();
   const shapeByCode = new Map();
 
   for (const region of orderedRegions) {
-    const status = statusByCode.get(region.code) || 'absent';
+    const isPresent = statusByCode.has(region.code);
+    const recordCount = recordsByCode.get(region.code) || 0;
+    const shaded = hasDensityData ? recordCount > 0 : isPresent;
     const d = polygonsToPath(region.polygons);
     pathDByCode.set(region.code, d);
 
@@ -1066,19 +992,24 @@ export function createBioregionMap(
       'fill-rule': 'evenodd',
       class: 'bioregion-shape',
       'data-code': region.code,
-      'data-status': status
+      'data-status': shaded ? 'present' : 'absent'
     };
 
-    const recordCount = recordsByCode.get(region.code) || 0;
-    if (status !== 'absent' && hasDensityData) {
+    if (hasDensityData) {
       attrs['data-density'] = String(getDensityLevel(recordCount));
       attrs['data-records'] = String(recordCount);
     }
 
     const path = createSvgElement('path', attrs);
     const titleEl = createSvgElement('title');
-    const titleParts = [region.name, STATUS_LABELS[status] || status];
-    if (recordCount > 0) titleParts.push(`${formatRecordCount(recordCount)} in ALA`);
+    const titleParts = [region.name];
+    if (recordCount > 0) {
+      titleParts.push(`${formatRecordCount(recordCount)} in ALA`);
+    } else if (hasDensityData) {
+      titleParts.push('No records in ALA');
+    } else {
+      titleParts.push(isPresent ? 'Recorded' : 'Not recorded');
+    }
     titleEl.textContent = titleParts.join(' · ');
     path.append(titleEl);
 
@@ -1137,21 +1068,6 @@ export function createBioregionMap(
   const legend = document.createElement('div');
   legend.className = 'bioregion-legend';
 
-  const statusLegendItems = [];
-  if (counts.native) statusLegendItems.push({ status: 'native', label: 'Native' });
-  if (counts.introduced) statusLegendItems.push({ status: 'introduced', label: 'Introduced' });
-  if (counts.uncertain) statusLegendItems.push({ status: 'uncertain', label: 'Uncertain' });
-  if (counts.present) statusLegendItems.push({ status: 'present', label: 'Recorded' });
-
-  for (const item of statusLegendItems) {
-    const entry = document.createElement('span');
-    entry.className = 'bioregion-legend-item bioregion-legend-status';
-    const swatch = document.createElement('span');
-    swatch.className = `bioregion-swatch bioregion-swatch--${item.status}`;
-    entry.append(swatch, document.createTextNode(item.label));
-    legend.append(entry);
-  }
-
   const setLocationLink = document.createElement('a');
   setLocationLink.className = 'bioregion-legend-item bioregion-location-link';
   setLocationLink.href = '#/location';
@@ -1160,25 +1076,24 @@ export function createBioregionMap(
 
   let hasActiveLocation = false;
   function syncLegendVisibility() {
-    const showsStatus = currentMode === 'status' && statusLegendItems.length > 0;
-    const showsSetLocation = !hasActiveLocation;
-    legend.hidden = !showsStatus && !showsSetLocation;
+    legend.hidden = hasActiveLocation;
   }
   syncLegendVisibility();
 
   let unsubscribe = null;
 
   function makeRegionChip(region) {
-    const status = statusByCode.get(region.code) || 'absent';
+    const isPresent = statusByCode.has(region.code);
     const recordCount = recordsByCode.get(region.code) || 0;
+    const shaded = hasDensityData ? recordCount > 0 : isPresent;
     const chip = document.createElement('button');
     chip.type = 'button';
-    chip.className = `bioregion-nearby-chip bioregion-nearby-chip--${status}`;
+    chip.className = `bioregion-nearby-chip${shaded ? '' : ' bioregion-nearby-chip--absent'}`;
     chip.dataset.code = region.code;
 
     const swatch = document.createElement('span');
-    swatch.className = `bioregion-swatch bioregion-swatch--${status}`;
-    if (status !== 'absent' && hasDensityData) {
+    swatch.className = `bioregion-swatch bioregion-swatch--${shaded ? 'present' : 'absent'}`;
+    if (hasDensityData) {
       swatch.dataset.density = String(getDensityLevel(recordCount));
     }
     chip.append(swatch, document.createTextNode(region.name));
@@ -1188,7 +1103,7 @@ export function createBioregionMap(
       countEl.className = 'bioregion-nearby-count';
       countEl.textContent = recordCount.toLocaleString();
       chip.append(countEl);
-    } else if (status === 'absent') {
+    } else if (!shaded) {
       const noneEl = document.createElement('span');
       noneEl.className = 'bioregion-nearby-count';
       noneEl.textContent = '–';
@@ -1295,16 +1210,16 @@ export function createBioregionMap(
 
       if (neighbors.length) {
         const sortedNeighbors = [...neighbors].sort((a, b) => {
-          const aPresent = statusByCode.has(a.code) ? 1 : 0;
-          const bPresent = statusByCode.has(b.code) ? 1 : 0;
-          if (aPresent !== bPresent) return bPresent - aPresent;
+          const aShaded = isShaded(a.code) ? 1 : 0;
+          const bShaded = isShaded(b.code) ? 1 : 0;
+          if (aShaded !== bShaded) return bShaded - aShaded;
           const aRec = recordsByCode.get(a.code) || 0;
           const bRec = recordsByCode.get(b.code) || 0;
           if (aRec !== bRec) return bRec - aRec;
           return a.name.localeCompare(b.name);
         });
 
-        const recordedNeighbors = sortedNeighbors.filter(nbr => statusByCode.has(nbr.code)).length;
+        const recordedNeighbors = sortedNeighbors.filter(nbr => isShaded(nbr.code)).length;
         const details = document.createElement('details');
         details.className = 'bioregion-bordering-details';
 
@@ -1336,7 +1251,6 @@ export function createBioregionMap(
     syncInspectOutline();
   }
 
-  if (modeBar) card.append(modeBar);
   card.append(stage, nearbyPanel, legend);
 
   queueMicrotask(() => {
