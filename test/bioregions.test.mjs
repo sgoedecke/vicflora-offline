@@ -17,12 +17,20 @@ import {
   formatLocationAreaLabel,
   formatLocationShortLabel,
   normalizeTaxonBioregions,
+  DENSITY_BUCKETS,
+  getDensityLevel,
+  computeBioregionNeighbors,
+  findNeighborRegions,
   LOCATION_STORAGE_KEY,
+  MAP_MODE_STORAGE_KEY,
+  getSavedMapMode,
+  saveMapMode,
   LocationTracker
 } from '../web/public/modules/bioregions.js';
 
 const require = createRequire(import.meta.url);
 const { summarizeTaxonBioregions } = require('../scripts/fetch-bioregions.js');
+const { regionToWkt, lookupTaxonCount, attachAlaCountsToTaxa } = require('../scripts/fetch-ala-counts.js');
 
 const bioregionsData = JSON.parse(await fs.readFile(new URL('../vicflora-data/bioregions.json', import.meta.url), 'utf8'));
 
@@ -357,6 +365,126 @@ test('circle area selection finds intersecting bioregions and persists radius + 
   const legacyTracker = new LocationTracker({ storage, navigatorObj: null, windowObj: null });
   assert.equal(legacyTracker.getLocation()?.radiusKm, 0);
   assert.deepEqual(legacyTracker.getLocation()?.bioregionCodes, ['GipP']);
+});
+
+test('getDensityLevel maps counts to 5 absolute log buckets', () => {
+  assert.equal(DENSITY_BUCKETS.length, 5);
+  assert.equal(getDensityLevel(0), 1);
+  assert.equal(getDensityLevel(1), 1);
+  assert.equal(getDensityLevel(4), 1);
+  assert.equal(getDensityLevel(5), 2);
+  assert.equal(getDensityLevel(19), 2);
+  assert.equal(getDensityLevel(20), 3);
+  assert.equal(getDensityLevel(99), 3);
+  assert.equal(getDensityLevel(100), 4);
+  assert.equal(getDensityLevel(499), 4);
+  assert.equal(getDensityLevel(500), 5);
+  assert.equal(getDensityLevel(12000), 5);
+
+  const storage = createMemoryStorage();
+  assert.equal(getSavedMapMode(storage), 'density');
+  saveMapMode('status', storage);
+  assert.equal(storage.getItem(MAP_MODE_STORAGE_KEY), 'status');
+  assert.equal(getSavedMapMode(storage), 'status');
+  saveMapMode('density', storage);
+  assert.equal(getSavedMapMode(storage), 'density');
+});
+
+test('normalizeTaxonBioregions extracts ALA record counts only for recorded bioregions', () => {
+  const withCounts = normalizeTaxonBioregions({
+    n: ['LoM', 'Wim', 'HNF'],
+    i: ['VVP'],
+    c: { LoM: 367, Wim: 341, VVP: 5, GipP: 99, HNF: 0 }
+  });
+  assert.equal(withCounts.hasDensityData, true);
+  assert.equal(withCounts.recordsByCode.get('LoM'), 367);
+  assert.equal(withCounts.recordsByCode.get('Wim'), 341);
+  assert.equal(withCounts.recordsByCode.get('VVP'), 5);
+  assert.equal(withCounts.recordsByCode.has('GipP'), false);
+  assert.equal(withCounts.recordsByCode.has('HNF'), false);
+
+  const withoutCounts = normalizeTaxonBioregions({ n: ['LoM'] });
+  assert.equal(withoutCounts.hasDensityData, false);
+  assert.equal(withoutCounts.recordsByCode.size, 0);
+});
+
+test('computeBioregionNeighbors and findNeighborRegions identify bordering Victorian bioregions', () => {
+  const { regions } = bioregionsData;
+  const graph = computeBioregionNeighbors(regions);
+  assert.equal(graph.size, 28);
+
+  // Adjacency must be symmetric.
+  for (const [code, nbrs] of graph.entries()) {
+    assert.ok(nbrs.length >= 1, `${code} should have at least one neighbor`);
+    for (const nbr of nbrs) {
+      assert.ok(graph.get(nbr).includes(code), `adjacency must be symmetric for ${code} <-> ${nbr}`);
+    }
+  }
+
+  // Spot-check well-known Victorian borders.
+  assert.deepEqual(graph.get('WPro'), ['GipP']);
+  assert.deepEqual(graph.get('OtR'), ['OtP', 'WaP']);
+  assert.deepEqual(graph.get('LoM'), ['MuM', 'RobP', 'Wim']);
+  assert.ok(graph.get('GipP').includes('HSF'));
+  assert.ok(graph.get('GipP').includes('Strz'));
+  assert.ok(graph.get('GipP').includes('VVP'));
+  assert.ok(!graph.get('GipP').includes('OtP'), 'GipP should not jump across Port Phillip Heads to OtP');
+
+  // findNeighborRegions excludes all home codes and returns sorted region objects.
+  const neighbors = findNeighborRegions(['GipP', 'HSF'], regions);
+  const nbrCodes = neighbors.map(r => r.code);
+  assert.ok(!nbrCodes.includes('GipP'));
+  assert.ok(!nbrCodes.includes('HSF'));
+  assert.ok(nbrCodes.includes('WPro'));
+  assert.ok(nbrCodes.includes('Strz'));
+  assert.ok(nbrCodes.includes('VAlp'));
+});
+
+test('fetch-ala-counts helpers build valid WKT and attach counts only to recorded bioregions', () => {
+  const { regions, projection } = bioregionsData;
+  const wpro = regions.find(r => r.code === 'WPro');
+  const wkt = regionToWkt(wpro, projection);
+  assert.ok(wkt.startsWith('POLYGON((') || wkt.startsWith('MULTIPOLYGON((('));
+
+  const facets = new Map([
+    [
+      'LoM',
+      {
+        species: new Map([['neurachne alopecuroidea', 367]]),
+        taxonName: new Map([
+          ['neurachne alopecuroidea', 367],
+          ['lomandra leucocephala subsp. robusta', 42]
+        ])
+      }
+    ],
+    [
+      'GipP',
+      {
+        species: new Map([['neurachne alopecuroidea', 99]]),
+        taxonName: new Map([['neurachne alopecuroidea', 99]])
+      }
+    ]
+  ]);
+
+  assert.equal(
+    lookupTaxonCount({ name: 'Neurachne alopecuroidea', rank: 'SPECIES' }, facets.get('LoM')),
+    367
+  );
+  assert.equal(
+    lookupTaxonCount({ name: 'Lomandra leucocephala subsp. robusta', rank: 'SUBSPECIES' }, facets.get('LoM')),
+    42
+  );
+
+  const taxaStore = {
+    'taxon-1': {
+      name: 'Neurachne alopecuroidea',
+      rank: 'SPECIES',
+      bioregions: { n: ['LoM', 'Wim'] }
+    }
+  };
+  const stats = attachAlaCountsToTaxa(taxaStore, facets);
+  assert.equal(stats.taxaWithCounts, 1);
+  assert.deepEqual(taxaStore['taxon-1'].bioregions.c, { LoM: 367 });
 });
 
 test('generated offline manifest includes bioregions module and geometry bundle', async () => {

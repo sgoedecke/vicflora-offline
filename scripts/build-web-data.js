@@ -827,11 +827,22 @@ async function main() {
     keys: multi
   });
 
-  // Bioregion map geometry (see scripts/fetch-bioregions.js), minified.
+  // Bioregion map geometry (see scripts/fetch-bioregions.js), minified, with precomputed neighbor lists.
   const bioregionsPath = path.join(root, 'vicflora-data', 'bioregions.json');
   const bioregionsData = (await fileExists(bioregionsPath))
     ? await loadJSON(bioregionsPath)
     : { regions: [] };
+  if (Array.isArray(bioregionsData.regions) && bioregionsData.regions.length) {
+    const { pathToFileURL } = require('url');
+    const { computeBioregionNeighbors } = await import(
+      pathToFileURL(path.join(root, 'web', 'public', 'modules', 'bioregions.js')).href
+    );
+    const neighborGraph = computeBioregionNeighbors(bioregionsData.regions);
+    bioregionsData.regions = bioregionsData.regions.map(region => ({
+      ...region,
+      neighbors: neighborGraph.get(region.code) || []
+    }));
+  }
   const bioregionCodes = (bioregionsData.regions || []).map(r => r.code).filter(Boolean);
   await writeJSON(path.join(webDataDir, 'bioregions.json'), bioregionsData);
 

@@ -283,6 +283,15 @@ async function backfillTaxonBioregions({ refresh = false } = {}) {
       const taxon = data[`t${index}`];
       const summary = summarizeTaxonBioregions(taxon?.bioregions);
       if (summary) {
+        const prevCounts = store.taxa[id].bioregions?.c;
+        if (prevCounts && typeof prevCounts === 'object') {
+          const validCodes = new Set([...(summary.n || []), ...(summary.i || []), ...(summary.u || [])]);
+          const keptCounts = {};
+          for (const code of Object.keys(prevCounts).sort()) {
+            if (validCodes.has(code) && prevCounts[code] > 0) keptCounts[code] = prevCounts[code];
+          }
+          if (Object.keys(keptCounts).length) summary.c = keptCounts;
+        }
         store.taxa[id].bioregions = summary;
         withBioregions += 1;
       } else {

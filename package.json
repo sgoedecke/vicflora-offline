@@ -14,6 +14,7 @@
     "scrape:keybase": "node keybase-scraper-simple.js keybase-list.html keybase-data",
     "list": "node main.js list",
     "fetch:photos": "node scripts/fetch-photos.js",
+    "fetch:ala": "node scripts/fetch-ala-counts.js",
     "build:web": "node scripts/build-web-data.js",
     "test": "node --test test/*.test.mjs",
     "test:e2e": "node test/offline-browser.e2e.mjs"
