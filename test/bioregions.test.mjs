@@ -545,6 +545,12 @@ test('createBioregionMap renders zero-record regions as absent/density-0 and omi
       0,
       'native/introduced legend items should be removed'
     );
+    assert.equal(card.findAll(n => n.className === 'bioregion-scale').length, 1, 'compact density scale legend rendered');
+    assert.equal(
+      card.findAll(n => n.className === 'bioregion-scale-bar')[0].children.length,
+      6,
+      'density ramp bar has 6 segments (0 plus 5 positive buckets)'
+    );
 
     const shapes = new Map(
       card
@@ -595,6 +601,8 @@ test('createBioregionMap renders zero-record regions as absent/density-0 and omi
     assert.equal(noAlaShapes.get('LoM').getAttribute('data-density'), null);
     assert.match(noAlaShapes.get('VVP').children[0].textContent, /Recorded$/);
     assert.match(noAlaShapes.get('GipP').children[0].textContent, /Not recorded$/);
+    assert.equal(noAlaCard.findAll(n => n.className === 'bioregion-scale').length, 0);
+    assert.equal(noAlaCard.findAll(n => n.className.includes('bioregion-swatch--present')).length, 1);
   } finally {
     globalThis.document = prevDocument;
   }

@@ -1068,17 +1068,50 @@ export function createBioregionMap(
   const legend = document.createElement('div');
   legend.className = 'bioregion-legend';
 
+  if (hasDensityData) {
+    const scale = document.createElement('span');
+    scale.className = 'bioregion-scale';
+    scale.setAttribute('aria-label', 'ALA record count scale: 0 to 500 or more');
+
+    const minLabel = document.createElement('span');
+    minLabel.className = 'bioregion-scale-label';
+    minLabel.textContent = '0';
+
+    const bar = document.createElement('span');
+    bar.className = 'bioregion-scale-bar';
+    const zeroSeg = document.createElement('span');
+    zeroSeg.dataset.density = '0';
+    zeroSeg.setAttribute('data-density', '0');
+    zeroSeg.setAttribute('title', '0 records');
+    bar.append(zeroSeg);
+    for (const bucket of DENSITY_BUCKETS) {
+      const seg = document.createElement('span');
+      seg.dataset.density = String(bucket.level);
+      seg.setAttribute('data-density', String(bucket.level));
+      seg.setAttribute('title', `${bucket.label} records`);
+      bar.append(seg);
+    }
+
+    const maxLabel = document.createElement('span');
+    maxLabel.className = 'bioregion-scale-label';
+    maxLabel.textContent = '500+ records';
+
+    scale.append(minLabel, bar, maxLabel);
+    legend.append(scale);
+  } else {
+    const recordedItem = document.createElement('span');
+    recordedItem.className = 'bioregion-legend-item';
+    const recordedSwatch = document.createElement('span');
+    recordedSwatch.className = 'bioregion-swatch bioregion-swatch--present';
+    recordedItem.append(recordedSwatch, document.createTextNode('Recorded'));
+    legend.append(recordedItem);
+  }
+
   const setLocationLink = document.createElement('a');
   setLocationLink.className = 'bioregion-legend-item bioregion-location-link';
   setLocationLink.href = '#/location';
   setLocationLink.textContent = 'Set location';
   legend.append(setLocationLink);
-
-  let hasActiveLocation = false;
-  function syncLegendVisibility() {
-    legend.hidden = hasActiveLocation;
-  }
-  syncLegendVisibility();
 
   let unsubscribe = null;
 
@@ -1190,9 +1223,7 @@ export function createBioregionMap(
       userDot.setAttribute('cx', userPoint.x.toFixed(1));
       userDot.setAttribute('cy', userPoint.y.toFixed(1));
       userLayer.removeAttribute('hidden');
-      hasActiveLocation = true;
       setLocationLink.hidden = true;
-      syncLegendVisibility();
 
       // Render nearby / bordering summary strip.
       nearbyPanel.replaceChildren();
@@ -1241,9 +1272,7 @@ export function createBioregionMap(
     } else {
       userLayer.setAttribute('hidden', 'true');
       userRadius.setAttribute('hidden', 'true');
-      hasActiveLocation = false;
       setLocationLink.hidden = false;
-      syncLegendVisibility();
       nearbyPanel.hidden = true;
       nearbyPanel.replaceChildren();
     }
@@ -1251,7 +1280,7 @@ export function createBioregionMap(
     syncInspectOutline();
   }
 
-  card.append(stage, nearbyPanel, legend);
+  card.append(stage, legend, nearbyPanel);
 
   queueMicrotask(() => {
     if (!card.isConnected) return;

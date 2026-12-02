@@ -1707,6 +1707,10 @@ body.lightbox-open {
   margin: 0;
 }
 
+.taxon-description .notes p + p {
+  margin-top: 0.4rem;
+}
+
 .taxon-description .region {
   text-decoration: underline dotted;
   cursor: help;
@@ -1946,8 +1950,52 @@ body.lightbox-open {
   gap: 0.35rem 0.85rem;
   margin-top: 0.35rem;
   padding: 0 0.5rem;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   color: var(--muted);
+}
+
+.bioregion-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bioregion-scale-bar {
+  display: inline-flex;
+  width: 5.25rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--map-border);
+}
+
+.bioregion-scale-bar > span {
+  flex: 1 1 0;
+}
+
+.bioregion-scale-bar > span[data-density='0'] {
+  background: var(--map-absent);
+}
+
+.bioregion-scale-bar > span[data-density='1'] {
+  background: var(--map-density-1);
+}
+
+.bioregion-scale-bar > span[data-density='2'] {
+  background: var(--map-density-2);
+}
+
+.bioregion-scale-bar > span[data-density='3'] {
+  background: var(--map-density-3);
+}
+
+.bioregion-scale-bar > span[data-density='4'] {
+  background: var(--map-density-4);
+}
+
+.bioregion-scale-bar > span[data-density='5'] {
+  background: var(--map-density-5);
 }
 
 .bioregion-legend-item {
@@ -2567,12 +2615,6 @@ code {
     color: #fca5a5;
   }
 
-  .location-picker-card {
-    --map-silhouette: #243247;
-    --map-silhouette-outline: rgba(148, 163, 184, 0.45);
-    --map-selected-fill: #1d4ed8;
-  }
-
   .view-badge--location {
     background: rgba(56, 189, 248, 0.14);
     color: #7dd3fc;
@@ -2590,21 +2632,6 @@ code {
 
   .bioregion-map-card {
     --map-bg: rgba(15, 23, 42, 0.55);
-    --map-absent: #243247;
-    --map-border: rgba(248, 250, 252, 0.22);
-    --map-neighbor-stroke: #cbd5e1;
-    --map-inspect-stroke: #f8fafc;
-    --map-present: #22c55e;
-    --map-density-1: #16402b;
-    --map-density-2: #15803d;
-    --map-density-3: #16a34a;
-    --map-density-4: #22c55e;
-    --map-density-5: #4ade80;
-    --map-user: #60a5fa;
-  }
-
-  .bioregion-user-dot {
-    stroke: #0f172a;
   }
 
   #unified-search {

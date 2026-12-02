@@ -13,6 +13,8 @@
 //   node scripts/fetch-descriptions.js --limit 100              # stop after N new taxa
 //   node scripts/fetch-descriptions.js --backfill-classification # backfill missing classifications
 //   node scripts/fetch-descriptions.js --refresh-classification  # re-fetch all classifications
+//   node scripts/fetch-descriptions.js --backfill-establishment  # backfill missing establishment status
+//   node scripts/fetch-descriptions.js --refresh-establishment   # re-fetch all establishment statuses
 
 const fs = require('fs').promises;
 const path = require('path');
@@ -44,15 +46,45 @@ function parseArgs(argv) {
     keys: [],
     limit: Infinity,
     backfillClassification: false,
-    refreshClassification: false
+    refreshClassification: false,
+    backfillEstablishment: false,
+    refreshEstablishment: false
   };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--key') args.keys.push(String(argv[++i]));
     else if (argv[i] === '--limit') args.limit = Number(argv[++i]);
     else if (argv[i] === '--backfill-classification') args.backfillClassification = true;
     else if (argv[i] === '--refresh-classification') args.refreshClassification = true;
+    else if (argv[i] === '--backfill-establishment') args.backfillEstablishment = true;
+    else if (argv[i] === '--refresh-establishment') args.refreshEstablishment = true;
   }
   return args;
+}
+
+function summarizeEstablishment(taxon) {
+  if (!taxon || typeof taxon !== 'object') return null;
+  const means = taxon.establishmentMeans;
+  const degree = taxon.degreeOfEstablishment;
+  const endemic = taxon.endemic === true;
+  const hasIntroduced = taxon.hasIntroducedOccurrences === true;
+
+  if (means === 'NATIVE' || means === 'NATIVE_REINTRODUCED') {
+    const parts = [means === 'NATIVE_REINTRODUCED' ? 'native_reintroduced' : 'native'];
+    if (endemic) parts.push('endemic');
+    if (hasIntroduced) parts.push('introduced');
+    return parts.join(':');
+  }
+  if (means === 'INTRODUCED') {
+    const cleanDegree =
+      typeof degree === 'string' && degree && degree !== 'NATIVE' && degree !== 'UNCERTAIN'
+        ? degree.toLowerCase()
+        : '';
+    return cleanDegree ? `introduced:${cleanDegree}` : 'introduced';
+  }
+  if (means === 'UNCERTAIN') {
+    return 'uncertain';
+  }
+  return null;
 }
 
 function summarizeClassification(higherClassification) {
@@ -208,6 +240,10 @@ async function fetchBatch(ids) {
         preferredVernacularName { name }
         vernacularNames { name isPreferred }
         currentProfile { profile }
+        establishmentMeans
+        degreeOfEstablishment
+        endemic
+        hasIntroducedOccurrences
         bioregions { bioregionCode occurrenceStatus establishmentMeans }
         higherClassification { id taxonRank taxonName { fullName } }
       }`
@@ -290,6 +326,7 @@ async function fetchAndStore(store, ids, fallbackNames, { acceptedOnly = false }
       const profile = taxon?.currentProfile?.profile;
       const bioregions = summarizeTaxonBioregions(taxon?.bioregions);
       const cls = internClassification(summarizeClassification(taxon?.higherClassification));
+      const est = summarizeEstablishment(taxon);
       const preferredVernacular = taxon?.preferredVernacularName?.name?.trim() || null;
       const seenVern = new Set(preferredVernacular ? [preferredVernacular.toLowerCase()] : []);
       const alternateVernaculars = [];
@@ -309,6 +346,7 @@ async function fetchAndStore(store, ids, fallbackNames, { acceptedOnly = false }
         ...(alternateVernaculars.length ? { vernaculars: alternateVernaculars } : {}),
         html: profile ? sanitizeProfile(profile) : null,
         bioregions,
+        est,
         cls
       };
       stored += 1;
@@ -361,6 +399,43 @@ async function backfillTaxonClassifications(store, { refresh = false } = {}) {
   }
 }
 
+async function backfillTaxonEstablishment(store, { refresh = false } = {}) {
+  const allIds = Object.keys(store.taxa || {});
+  const todo = refresh
+    ? allIds
+    : allIds.filter(id => !Object.prototype.hasOwnProperty.call(store.taxa[id], 'est'));
+
+  console.log(`${allIds.length} taxa in descriptions, ${todo.length} to fetch establishment status for.`);
+  if (!todo.length) return;
+
+  let withEst = 0;
+  for (let i = 0; i < todo.length; i += CLASSIFICATION_BATCH_SIZE) {
+    const batch = todo.slice(i, i + CLASSIFICATION_BATCH_SIZE);
+    const fields = batch
+      .map(
+        (id, index) =>
+          `t${index}: taxonConcept(id: "${id}") { establishmentMeans degreeOfEstablishment endemic hasIntroducedOccurrences }`
+      )
+      .join('\n');
+
+    const data = await queryGraphQL(`{ ${fields} }`);
+    batch.forEach((id, index) => {
+      const est = summarizeEstablishment(data[`t${index}`]);
+      store.taxa[id].est = est;
+      if (est !== null) withEst += 1;
+    });
+
+    if ((i + CLASSIFICATION_BATCH_SIZE) % 1000 === 0 || i + CLASSIFICATION_BATCH_SIZE >= todo.length) {
+      store.generatedAt = new Date().toISOString();
+      await fs.writeFile(outPath, JSON.stringify(store));
+      console.log(
+        `Fetched establishment for ${Math.min(i + CLASSIFICATION_BATCH_SIZE, todo.length)}/${todo.length} (${withEst} with data)`
+      );
+    }
+    await new Promise(resolve => setTimeout(resolve, CLASSIFICATION_DELAY_MS));
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   let store = { taxa: {} };
@@ -372,6 +447,11 @@ async function main() {
 
   if (args.backfillClassification || args.refreshClassification) {
     await backfillTaxonClassifications(store, { refresh: args.refreshClassification });
+    return;
+  }
+
+  if (args.backfillEstablishment || args.refreshEstablishment) {
+    await backfillTaxonEstablishment(store, { refresh: args.refreshEstablishment });
     return;
   }
 
@@ -426,8 +506,9 @@ async function main() {
     await fetchAndStore(store, linkedIds, new Map(), { acceptedOnly: true });
   }
 
-  // 6. Backfill higher classification for any previously fetched taxa.
+  // 6. Backfill higher classification and establishment status for any previously fetched taxa.
   await backfillTaxonClassifications(store);
+  await backfillTaxonEstablishment(store);
 }
 
 if (require.main === module) {
@@ -437,4 +518,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { sanitizeProfile, summarizeClassification };
+module.exports = { sanitizeProfile, summarizeClassification, summarizeEstablishment };

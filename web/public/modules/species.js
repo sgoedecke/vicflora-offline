@@ -121,6 +121,43 @@ export function resolveTaxonClassification(taxon, classifications = []) {
   return items;
 }
 
+const DEGREE_LABELS = {
+  naturalised: 'naturalised',
+  adventive: 'adventive',
+  casual: 'casual',
+  cultivated: 'cultivated',
+  colonising: 'colonising',
+  invasive: 'invasive',
+  widespread_invasive: 'widespread invasive'
+};
+
+export function formatEstablishmentNote(est) {
+  if (!est || typeof est !== 'string') return '';
+  const parts = est.split(':');
+  const means = parts[0];
+  if (means === 'native' || means === 'native_reintroduced') {
+    const isEndemic = parts.includes('endemic');
+    const hasIntro = parts.includes('introduced');
+    const isReintroduced = means === 'native_reintroduced';
+    let base = isEndemic ? 'Native and endemic to Victoria' : 'Native to Victoria';
+    const qualifiers = [];
+    if (isReintroduced) qualifiers.push('reintroduced');
+    if (hasIntro) qualifiers.push('also naturalised in some areas');
+    if (qualifiers.length) base += ` (${qualifiers.join('; ')})`;
+    return `${base}.`;
+  }
+  if (means === 'introduced') {
+    const degreeLabel = DEGREE_LABELS[parts[1]];
+    return degreeLabel
+      ? `Introduced (${degreeLabel}) in Victoria.`
+      : 'Introduced in Victoria.';
+  }
+  if (means === 'uncertain') {
+    return 'Origin in Victoria uncertain.';
+  }
+  return '';
+}
+
 export function hasOwnDescription(taxon) {
   return Boolean(taxon?.html && /class="description"/.test(taxon.html));
 }

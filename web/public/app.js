@@ -4,6 +4,7 @@ import {
   findGenusSpecies,
   findInfraspecificTaxa,
   findSoleInfraspecificProfile,
+  formatEstablishmentNote,
   loadSpeciesIndex,
   resolveTaxonClassification,
   taxonUrlFromId
@@ -2464,6 +2465,33 @@ async function attachBioregionMap(container, taxonBioregions, token) {
   }
 }
 
+const ESTABLISHMENT_NOTE_RANKS = new Set(['SPECIES', 'SUBSPECIES', 'VARIETY', 'FORM', 'CULTIVAR']);
+
+function attachEstablishmentNote(container, est, rank) {
+  if (!container) return;
+  if (rank && !ESTABLISHMENT_NOTE_RANKS.has(rank)) return;
+  const text = formatEstablishmentNote(est);
+  if (!text) return;
+
+  const p = document.createElement('p');
+  p.className = 'establishment-note';
+  p.textContent = text;
+
+  const existingNotes = container.querySelector('.notes');
+  if (existingNotes) {
+    existingNotes.prepend(p);
+    return;
+  }
+
+  const section = document.createElement('div');
+  section.className = 'notes';
+  section.append(p);
+
+  const anchorEl = container.querySelector('.species-notes, .classification, .infraspecific-taxa');
+  if (anchorEl) anchorEl.before(section);
+  else container.append(section);
+}
+
 function createClassificationSection(items, currentTaxonId) {
   if (!Array.isArray(items) || !items.length) return null;
   const section = document.createElement('div');
@@ -2530,6 +2558,7 @@ async function fillDescription(container, taxonId, { showClassification = false 
       }
     }
     annotateGlossary(container);
+    attachEstablishmentNote(container, soleChild.taxon.est || taxon?.est || null, soleChild.entry.rank);
     const classificationEl = createClassificationSection(resolvedClassification, taxonId);
     if (classificationEl) container.append(classificationEl);
     attachBioregionMap(container, soleChild.taxon.bioregions || taxon?.bioregions || null, token);
@@ -2554,6 +2583,7 @@ async function fillDescription(container, taxonId, { showClassification = false 
       }
     }
     annotateGlossary(container);
+    attachEstablishmentNote(container, taxon?.est || null, entry?.rank);
     const classificationEl = createClassificationSection(resolvedClassification, taxonId);
     if (classificationEl) container.append(classificationEl);
     if (children.length) {
@@ -2572,6 +2602,7 @@ async function fillDescription(container, taxonId, { showClassification = false 
     }
   } else {
     container.innerHTML = '<p class="muted no-description-note">No description bundled for this taxon.</p>';
+    attachEstablishmentNote(container, taxon?.est || null, entry?.rank);
     const classificationEl = createClassificationSection(resolvedClassification, taxonId);
     if (classificationEl) container.append(classificationEl);
   }

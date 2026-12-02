@@ -8,6 +8,7 @@ import {
   findGenusSpecies,
   findInfraspecificTaxa,
   findSoleInfraspecificProfile,
+  formatEstablishmentNote,
   hasOwnDescription,
   loadSpeciesIndex,
   resolveTaxonClassification,
@@ -22,7 +23,7 @@ const {
   normalizeMultiKeyTitle,
   stripInaccessibleFigureRefs
 } = require('../scripts/build-web-data.js');
-const { summarizeClassification } = require('../scripts/fetch-descriptions.js');
+const { summarizeClassification, summarizeEstablishment } = require('../scripts/fetch-descriptions.js');
 
 const glossary = new Glossary([
   { name: 'lobe', definition: '<p>a part of an organ.</p>', related: [] },
@@ -517,4 +518,58 @@ test('bundled descriptions.json includes higher classification for species and f
       ['order', 'Jungermanniales']
     ]
   );
+});
+
+test('summarizeEstablishment and formatEstablishmentNote encode and format native/introduced status', () => {
+  assert.equal(summarizeEstablishment({ establishmentMeans: 'NATIVE', degreeOfEstablishment: 'NATIVE' }), 'native');
+  assert.equal(
+    summarizeEstablishment({ establishmentMeans: 'NATIVE', degreeOfEstablishment: 'NATIVE', endemic: true }),
+    'native:endemic'
+  );
+  assert.equal(
+    summarizeEstablishment({ establishmentMeans: 'NATIVE', hasIntroducedOccurrences: true }),
+    'native:introduced'
+  );
+  assert.equal(
+    summarizeEstablishment({ establishmentMeans: 'NATIVE', endemic: true, hasIntroducedOccurrences: true }),
+    'native:endemic:introduced'
+  );
+  assert.equal(
+    summarizeEstablishment({ establishmentMeans: 'INTRODUCED', degreeOfEstablishment: 'NATURALISED' }),
+    'introduced:naturalised'
+  );
+  assert.equal(
+    summarizeEstablishment({ establishmentMeans: 'INTRODUCED', degreeOfEstablishment: 'ADVENTIVE' }),
+    'introduced:adventive'
+  );
+  assert.equal(
+    summarizeEstablishment({ establishmentMeans: 'INTRODUCED', degreeOfEstablishment: null }),
+    'introduced'
+  );
+  assert.equal(summarizeEstablishment({ establishmentMeans: 'UNCERTAIN' }), 'uncertain');
+  assert.equal(summarizeEstablishment({ establishmentMeans: null }), null);
+
+  assert.equal(formatEstablishmentNote('native'), 'Native to Victoria.');
+  assert.equal(formatEstablishmentNote('native:endemic'), 'Native and endemic to Victoria.');
+  assert.equal(
+    formatEstablishmentNote('native:introduced'),
+    'Native to Victoria (also naturalised in some areas).'
+  );
+  assert.equal(
+    formatEstablishmentNote('native:endemic:introduced'),
+    'Native and endemic to Victoria (also naturalised in some areas).'
+  );
+  assert.equal(formatEstablishmentNote('introduced'), 'Introduced in Victoria.');
+  assert.equal(formatEstablishmentNote('introduced:naturalised'), 'Introduced (naturalised) in Victoria.');
+  assert.equal(formatEstablishmentNote('introduced:adventive'), 'Introduced (adventive) in Victoria.');
+  assert.equal(formatEstablishmentNote('uncertain'), 'Origin in Victoria uncertain.');
+  assert.equal(formatEstablishmentNote(null), '');
+
+  const bundle = JSON.parse(
+    fs.readFileSync(new URL('../web/public/data/descriptions.json', import.meta.url), 'utf8')
+  );
+  // Ranunculus graniticola (native)
+  assert.equal(bundle.taxa['1f6dce03-05c0-4cef-8cd6-5ccd03a852b4']?.est, 'native');
+  // Hypericum perforatum subsp. veronense (introduced, naturalised)
+  assert.equal(bundle.taxa['dcd38c5f-2cb8-45c4-bc33-66242ca0fa8e']?.est, 'introduced:naturalised');
 });

@@ -450,6 +450,7 @@ function buildSpeciesIndexAndDescriptions(
     const descOut = {};
     if (cleanHtml) descOut.html = cleanHtml;
     if (taxon?.bioregions) descOut.bioregions = taxon.bioregions;
+    if (taxon?.est) descOut.est = taxon.est;
     if (Object.keys(descOut).length) {
       slimDescriptions[id] = descOut;
     }
